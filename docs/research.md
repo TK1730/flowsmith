@@ -209,9 +209,15 @@ flowsmith が解こうとしている問題は、次の 3 つのどれかとし�
 - 文脈の長さ: 入力が長くなるほど、簡単な作業でも性能が不安定になる（Chroma「Context Rot」、2025-07、18 モデル）。B が段階ごとにセッションを分ける根拠になる。https://research.trychroma.com/context-rot
 - 複数エージェント: Cognition は「文脈を共有できない分け方は避ける」と主張し（2025-06）、Anthropic は調べもの用途で複数エージェントが単体より良かったと報告している。違いは作業の形によるもので、コードは部品が密につながっているので分けにくい、という読み方が多い。https://cognition.ai/blog/dont-build-multi-agents , https://www.anthropic.com/engineering/multi-agent-research-system
 
-## 次に決めたいこと（会話用）
+## 最初に挙げた問いの行き先（2026-12-21 更新）
 
-1. **作るか、乗るか**: Archon に乗って「手順書 → Archon YAML 生成器」と retro だけ作る案と、`.harness` を一般化して自前エンジンにする案。
-2. **定義の形式**: TOML（`.harness/agents/*.toml` と揃う）か YAML（既存ツールと互換）か。
-3. **手順書の形**: 自由な Markdown を LLM で変換するか、見出しなどの決まりを設けて機械で変換するか（gh aw 型）。
-4. **`.harness` から何を持ってくるか**: 差し戻しに証拠を付ける、検査証、retro / ratchet、protected / frozen / lanes。
+調べ始めたときに挙げた 4 つの問いは、次のようになった。理由は `docs/decisions.md` にある。
+
+1. **作るか、乗るか**: Archon には乗らず、自分たちで作る。CLI は Go で書く（決めたこと「CLI は Go で作る」）。
+2. **定義の形式**: YAML。役の定義は OFS の `worker.md`（先頭が YAML）の形を借りる。設定ファイルも YAML。
+3. **手順書の形**: 見出しと「キー: 値」の行に決まりを設けて、機械で読む（gh aw 型）。それ以外の文は AI への指示になる。
+4. **`.harness` から何を持ってくるか**: 一部が決まった。
+   - 取り込んだ: 差し戻しに証拠を付ける、検査証（実行の記録 `runs/`）、完了条件の JSON（`accept` は `checks` に改名）、進み具合の JSON、レビューの指摘の JSON
+   - まだ: retro / ratchet、protected / frozen、lanes
+
+これから決めることは、`docs/format.md` の「決めたいこと」と「後で決めること」にまとめている。

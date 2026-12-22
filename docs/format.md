@@ -459,4 +459,6 @@ flowsmith run feature --plan login-reset "ログイン画面にパスワード�
 - Claude 以外の CLI（Codex など）。`harness.type` の名前は OFS に合わせる
 - PR の段階の細かい形
 - 振り返り（retro）の形
+- チームリーダー役の AI が部下のエージェントを呼ぶ形（オーケストレーション）と、flowsmith がレビュー役を別に立てる今の形を、どう両立させるか
+- `.harness` の `lanes` を持ってくるか
 - GUI
