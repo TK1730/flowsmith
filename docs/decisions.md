@@ -128,8 +128,14 @@
 
 ### リンターとフォーマッターは golangci-lint にまとめる
 
-- **決めたこと**: リンターは golangci-lint、フォーマッターはその中の gofumpt と goimports を使う。あわせて、Git フック（lefthook）、CI（GitHub Actions。Linux と Windows）、脆弱性の検査（govulncheck）、依存の更新（Dependabot）を入れる。
+- **決めたこと**: リンターは golangci-lint、フォーマッターはその中の gofumpt と goimports を使う。あわせて、Git フック（lefthook）、CI（GitHub Actions。Linux と Windows）、脆弱性の検査（govulncheck）を入れる。
 - **理由**: 道具の選択は Claude に任された。golangci-lint 1 つで整形と検査の両方ができ、設定ファイルも版の管理も 1 つで済む。Windows でも動かすので、CI は Windows でも回す。
+
+### 依存の更新は Renovate で行う
+
+- **決めたこと**: Go の依存、GitHub Actions、mise の道具の更新は、Renovate でまとめて行う。Dependabot は脆弱性のアラートを見るためだけに残し、更新の PR は出させない。
+- **理由**: ユーザーの判断。`mise.toml` と `mise.lock` も更新でき、道具の版を手で上げなくて済む。
+- **選ばなかった案**: 更新も Dependabot に任せる（`mise.toml` を見てくれない）。
 
 ### 手順書の書き間違いは、見すごさずに止める
 
