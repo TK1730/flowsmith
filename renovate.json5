@@ -1,0 +1,26 @@
+// 依存の更新（Renovate）。mise.toml と mise.lock、GitHub Actions、go.mod をまとめて見る。
+// 更新の PR は Renovate だけが出す。Dependabot は脆弱性のアラートを見るためだけに使う（リポジトリの設定で有効にする）。
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    // メジャー以外の更新は 1 つの PR にまとめる。
+    "group:allNonMajor",
+  ],
+  timezone: "Asia/Tokyo",
+  schedule: ["* 0-8 * * 1"], // 月曜の朝 9 時まで
+  customManagers: [
+    {
+      // CI で使う mise 自体のバージョン。標準では見てくれない。
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github/workflows/.+\\.ya?ml$/"],
+      matchStrings: [
+        "uses: jdx/mise-action@.*\\s+with:\\s+version: (?<currentValue>\\S+)",
+      ],
+      depNameTemplate: "jdx/mise",
+      datasourceTemplate: "github-releases",
+      extractVersionTemplate: "^v(?<version>\\d.+)$",
+    },
+  ],
+}

@@ -26,4 +26,4 @@ mise run setup  # Git フックを入れる
 
 コミットのときに整形とリンター、プッシュのときにテストが自動で走る。
 
-道具のバージョンを上げるときは、`mise outdated` で新しい版を見て、`mise.toml` の番号を直し、`mise lock` を実行して `mise.lock` も一緒にコミットする。
+道具や依存の新しい版は、[Renovate](https://docs.renovatebot.com/) が週に 1 回 PR で知らせる（設定は `renovate.json5`）。脆弱性は、GitHub の Security タブにある Dependabot のアラートでも確かめられる。手で上げるときは、`mise.toml` の番号を直し、`mise lock` を実行して `mise.lock` も一緒にコミットする。
