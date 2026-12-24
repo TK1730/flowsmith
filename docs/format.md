@@ -515,7 +515,7 @@ OFS と違う点が 2 つある。
 
 - flowsmith は自分ではスキルを持たない。動かす先のリポジトリにある `.agents/skills/<名前>/SKILL.md` と `.claude/skills/<名前>/SKILL.md` から探す。
 - ほかのリポジトリのスキルを入れるときは、すでにある仕組み（`npx skills add`）を使う。スキルは `.agents/skills/` に入り、出所とハッシュが `skills-lock.json` に残る。
-- プラグインで入れたスキル（pstack など）も、使うならこの仕組みでリポジトリに入れる。入れられるかは確かめる。
+- プラグインで入れたスキル（pstack など）も、使うならこの仕組みでリポジトリに入れる。pstack は入れられることを確かめた。ただし、スキルの外にあるファイル（読み替え表とエージェントの定義）は、別に写す必要がある（`docs/skills.md`）。
 - 手順書の `requiredSkills` と `optionalSkills` には、SKILL.md の `name` を書く。見つからない名前があれば、`flowsmith check` で止める。
 - 実行の記録に、使ったスキルの SKILL.md のハッシュを残す。
 
