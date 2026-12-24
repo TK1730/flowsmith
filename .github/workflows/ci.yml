@@ -17,5 +17,4 @@ jobs:
           install: false
       - run: |
           mise lock --platform linux-x64,linux-arm64,macos-arm64,macos-x64,windows-x64
-          ls -a .mise 2>/dev/null
-          echo BEGINLOCK; cat mise.lock; echo ENDLOCK
+          echo BEGINLOCK; base64 -w0 mise.lock; echo; echo ENDLOCK
