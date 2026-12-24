@@ -6,6 +6,17 @@
 - 決めたこと: [docs/decisions.md](docs/decisions.md)
 - 手順書と役の定義の書き方（下書き）: [docs/format.md](docs/format.md)
 
+## 使い方
+
+今あるのは、手順書と役の定義に不備がないかを確かめる `check` だけ。
+
+```sh
+go run ./cmd/flowsmith check          # すべての手順書と役の定義
+go run ./cmd/flowsmith check feature  # .flowsmith/flows/feature.md と、そこから呼ぶ役の定義
+```
+
+確かめる中身は [docs/format.md](docs/format.md) の「check が確かめること」にある。
+
 ## 開発
 
 必要なのは Git と [mise](https://mise.jdx.dev/) だけ。Go やリンターは mise が、`mise.toml` に書いたバージョンで入れる。
