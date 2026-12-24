@@ -5,6 +5,7 @@
 - 調査: [docs/research.md](docs/research.md)
 - 決めたこと: [docs/decisions.md](docs/decisions.md)
 - 手順書と役の定義の書き方（下書き）: [docs/format.md](docs/format.md)
+- PR のマージ判断材料の書き方: [docs/pull-requests.md](docs/pull-requests.md)
 
 ## 使い方
 
