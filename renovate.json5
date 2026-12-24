@@ -10,8 +10,6 @@
   ],
   timezone: "Asia/Tokyo",
   schedule: ["* 0-8 * * 1"], // 月曜の朝 9 時まで
-  // ほかの人のスキルは版を固定して置いているので、中の package.json などは更新させない（docs/skills.md）。
-  ignorePaths: [".claude/**"],
   customManagers: [
     {
       // CI で使う mise 自体のバージョン。標準では見てくれない。
