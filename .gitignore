@@ -1,0 +1,14 @@
+# ビルドしたもの
+/bin/
+/dist/
+/flowsmith
+*.exe
+*.test
+*.out
+
+# 人ごとの設定
+mise.local.toml
+mise.local.lock
+lefthook-local.yml
+.env
+.env.*

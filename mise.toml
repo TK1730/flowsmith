@@ -1,0 +1,52 @@
+# 開発に使う道具と、そのバージョン。上げるときはここを直して `mise lock` を実行する。
+min_version = "2026.12.0"
+
+[settings]
+lockfile = true
+
+[tools]
+go = "1.27.5"
+golangci-lint = "2.16.0" # リンターとフォーマッター（設定は .golangci.yml）
+lefthook = "2.3.3" # Git フック（設定は lefthook.yml）
+actionlint = "1.7.12" # GitHub Actions の設定の検査
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0" # 既知の脆弱性の検査
+
+[env]
+# go.mod の記述に応じて別の Go が自動で落ちてくるのを防ぎ、上の版だけを使う。
+GOTOOLCHAIN = "local"
+
+[tasks.setup]
+description = "Git フックを入れる（clone したあとに 1 回）"
+run = "lefthook install"
+
+[tasks.fmt]
+description = "コードを整形する"
+run = "golangci-lint fmt"
+
+[tasks.lint]
+description = "リンターをかける（整形の崩れも見つける）"
+run = "golangci-lint run"
+
+[tasks."lint:actions"]
+description = "GitHub Actions の設定を検査する"
+run = "actionlint"
+
+[tasks.test]
+description = "テストを実行する"
+run = "go test ./..."
+
+[tasks.build]
+description = "全パッケージをビルドできるか確かめる"
+run = "go build ./..."
+
+[tasks."mod:check"]
+description = "go.mod と go.sum が整っているか確かめる"
+run = "go mod tidy -diff"
+
+[tasks.vuln]
+description = "既知の脆弱性がないか調べる"
+run = "govulncheck ./..."
+
+[tasks.check]
+description = "PR を出す前の検査をまとめて実行する"
+depends = ["lint", "lint:actions", "test", "build", "mod:check", "vuln"]
