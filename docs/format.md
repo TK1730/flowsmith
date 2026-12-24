@@ -49,6 +49,9 @@ paths:
 testFiles:
   - "**/*.test.ts"
   - "**/*_test.go"
+  - "specs/**/*.tla"
+  - "specs/**/*.cfg"
+  - "specs/**/*.lean"
 ```
 
 | キー | 中身 | 既定の値 |
@@ -178,7 +181,7 @@ inputs:
 
 flowsmith は、段階が終わるたびに次を確かめる。1 つでも満たさなければ不合格にする。
 
-- `forEach: behavior` なら、受け持った振る舞いの `check` が通り、それまでに合格した振る舞いの `check` も通ったままであること（1 回ごとに確かめる）。
+- `forEach: behavior` なら、受け持った振る舞いの `checks` がすべて通り、それまでに合格した振る舞いの `checks` も、`e2e` を除いて通ったままであること（1 回ごとに確かめる）。
 - `verify: plan` があれば、計画の完了条件（下の「計画と完了条件」）のコマンドがすべて通ること。
 - レビュー役（`workerRole: REVIEW`）なら、重さが `important` の指摘が 0 件であること。
 - `approval` があれば、人が承認したこと。差し戻すときに人が書いた言葉は、指摘として渡す。
@@ -208,6 +211,7 @@ flowsmith は、段階が終わるたびに次を確かめる。1 つでも満�
   - 足したテストが、期待する振る舞いを本当に確かめているか（何も確かめていない、結果をそのまま写している、など）
   - テストを飛ばす書き方や、テストの設定の変更で、確かめる範囲を狭めていないか
   - 実装が、テストの入力だけを特別扱いしていないか
+  - `model` と `proof` があれば、モデルが今のコードと合っているか、守るべきことを弱めていないか、`mustFail` がねらった理由で落ちているか
 - `testChanges` で直したテストも、書いた理由の範囲に収まっているかを見させる。
 
 レビュー役の見落としは残る。また、`testFiles` に当たらないファイル（`package.json` のテスト用のコマンドなど）の変更は機械では止まらず、レビュー役だけが見る。
@@ -240,7 +244,7 @@ flowsmith は、次の順に並べて 1 つの指示文にする。
 8. 渡すもの
 9. 受け持つ振る舞い（`forEach: behavior` のとき）
 10. 完了条件（期待する振る舞いと、確かめるコマンド）。終える前に自分で確かめるように書き添える
-11. テストの決まり（実装役には固定したテストを変えないこと、`diff` を渡すレビュー役には上の観点）
+11. テストの決まり（実装役には固定したテストを変えないこと、`diff` を渡すレビュー役には上の観点、計画を書く役には「テストの種類」の表と選び方）
 12. 指摘（差し戻されたときだけ）
 
 ## 計画と完了条件
@@ -269,12 +273,30 @@ flowsmith は、次の順に並べて 1 つの指示文にする。
     {
       "id": "B1",
       "behavior": "ログイン画面の「パスワードを忘れた」から、メールアドレスを入れて再設定のメールを送れる",
-      "check": "pnpm --filter frontend test -- reset-password"
+      "checks": [
+        { "kind": "unit", "run": "pnpm --filter frontend test -- reset-password" },
+        { "kind": "e2e", "run": "pnpm exec playwright test e2e/reset-password.spec.ts" }
+      ]
     },
     {
       "id": "B2",
       "behavior": "登録されていないメールアドレスでも、登録の有無がわからない同じ表示になる",
-      "check": "pnpm --filter frontend test -- reset-password-unknown"
+      "checks": [
+        { "kind": "integration", "run": "pnpm --filter backend test -- reset-password-unknown" }
+      ]
+    },
+    {
+      "id": "B3",
+      "behavior": "再設定のボタンを続けて押しても、使えるリンクは最後に送った 1 つだけになる",
+      "checks": [
+        { "kind": "integration", "run": "pnpm --filter backend test -- reset-token" },
+        {
+          "kind": "model",
+          "run": "java -jar tools/tla2tools.jar -config specs/reset-token.cfg specs/ResetToken.tla",
+          "why": "送信と失効が重なる順番は、ふつうのテストではほとんど通らない。古いリンクが残ると、他人に使われるおそれがある",
+          "mustFail": "java -jar tools/tla2tools.jar -config specs/reset-token-broken.cfg specs/ResetToken.tla"
+        }
+      ]
     }
   ],
   "checks": [
@@ -301,11 +323,56 @@ flowsmith は、次の順に並べて 1 つの指示文にする。
 | --- | --- |
 | `title` | 計画の題名 |
 | `status` | `draft`（書いている途中）か `approved`（承認ずみ）。`approved` にするのは flowsmith で、人が `approval` で承認したとき |
-| `behaviors` | 期待する振る舞い。上から順に実装する。`behavior` は人が読んで判断できる文 1 つで書く。`check` は、その振る舞いを確かめるコマンド |
-| `checks` | 振る舞いのほかに通すべきコマンド。`run` がコマンド、`why` が通すべき理由。`.harness` の計画の `accept` と同じ形 |
+| `behaviors` | 期待する振る舞い。上から順に実装する。`behavior` は人が読んで判断できる文 1 つで書く。`checks` は、その振る舞いを確かめるもの。1 つ以上書く。中身は下の「テストの種類」にある |
+| `checks` | 振る舞いのほかに通すべきコマンド。`run` がコマンド、`why` が通すべき理由。`.harness` の計画の `accept` と同じ形。テストなら `kind` も書ける |
 | `testChanges` | もとからあるテストのうち、直してよいもの。`file` がファイル、`why` が直す理由。なければ省く |
 
-`verify: plan` で flowsmith が実行するのは、`behaviors` の `check` と、`checks` の `run` のすべて。どれも終了コードが 0 なら合格。
+`verify: plan` で flowsmith が実行するのは、`behaviors` の中の `checks` と、上の階層の `checks` の `run` のすべて。どれも終了コードが 0 なら合格。`model` と `proof` には、下の追加の決まりもある。
+
+### テストの種類
+
+振る舞いの `checks` には、確かめ方を 1 件ずつ書く。
+
+| キー | 中身 |
+| --- | --- |
+| `kind` | テストの種類。下の表のどれか。振る舞いの `checks` では省けない。知らない値は不備にする |
+| `run` | 確かめるコマンド。終了コード 0 で合格 |
+| `why` | その種類を選んだ理由。`model` と `proof` では省けない |
+| `mustFail` | わざと壊した版を、同じやり方で確かめるコマンド。`model` と `proof` では省けず、ほかの種類には書けない |
+
+| `kind` | 種類 | 向いている所 | 道具の例 |
+| --- | --- | --- | --- |
+| `unit` | 単体テスト | 1 つの関数や部品 | `go test`、Vitest |
+| `integration` | 結合テスト | API と DB、画面と API など、部品のつなぎ目 | `go test` と本物の DB |
+| `e2e` | エンドツーエンドのテスト | 利用者の主な操作 | Playwright |
+| `property` | 入力を自動生成するテスト | 入力の組み合わせが多い関数、変換、アルゴリズム | Go の fuzzing、fast-check |
+| `model` | 状態のモデル検査 | 状態の移り変わり、同時実行、再試行の順番 | TLA+ と TLC |
+| `proof` | 証明 | どんな大きさの入力でも成り立つべきアルゴリズム | Lean |
+
+道具は flowsmith では決めない。動かす先のリポジトリに入っているものを、コマンドで呼ぶ。
+
+**選び方**
+
+- 種類は計画役が選び、人が計画と一緒に承認する。選び方の目安として、flowsmith は計画を書く段階の指示文に、上の表とこの節の決まりを足す。
+- まず `unit`、`integration`、`e2e`、`property` から選ぶ。
+- `model` と `proof` は、壊れると利用者が困り、しかもふつうのテストでは届きにくい所だけに使う。どちらも `why` に、困ることと、届かない理由を書く。当てはまる所がなければ使わない。
+- アルゴリズムは、まず `property` で本物のコードを確かめる。範囲を区切った確かめ方では足りないときに `proof` を足す。
+
+**動かす時期**
+
+- `e2e` は遅いので、受け持った振る舞いのときと、`verify: plan` のときだけ動かす。ほかの振る舞いが終わるたびのやり直しからは外す。
+- ほかの種類は、振る舞いが 1 つ終わるたびに、それまでの分も動かす。
+- `mustFail` は、受け持った振る舞いのときと、`verify: plan` のときに動かす。
+
+**`model` と `proof` の追加の決まり**
+
+モデルや証明は、本物のコードではなく、別に書いた写しを確かめることが多い。通っただけでは信用できないので、次を足す。
+
+- `mustFail` の終了コードが 0 なら不合格にする。落ちるところを見ていない検査は、何も確かめていないかもしれないため。書き間違いで落ちただけかもしれないので、その出力をレビュー役に渡し、ねらった理由で落ちたかを見させる。
+- `proof` の `run` は、証明した定理ごとに `#print axioms` を出力する。flowsmith はその行を読み、1 行もないか、`propext`、`Classical.choice`、`Quot.sound` 以外の前提があれば不合格にする。Lean は、証明の抜け（`sorry`）や勝手に足した前提があっても、終了コード 0 で終わるため。Lean 以外の証明の道具には、まだ対応しない。
+- `proof` を使う振る舞いには、同じ振る舞いに `property` も書く。同じ入力をモデルと本物のコードに渡し、結果が同じになることを確かめる。`property` がなければ計画を不備にする。
+- `model` では、見つかった悪い順番を本物のコードのテストで再現する。再現できなければ、モデルのほうを疑う。
+- 性質（守るべきこと）を弱めて通すのを防ぐため、モデルと証明のファイルも `testFiles` に入れて固定する。`model` か `proof` があるのに、その拡張子が `testFiles` になければ、`run` が始めるときに知らせる。
 
 ## 進み具合
 
@@ -500,6 +567,8 @@ flowsmith run feature --plan login-reset "ログイン画面にパスワード�
 
 ## 後で決めること
 
+- コードだけが変わり、モデルや証明が古いまま通り続けるのを、どう見つけるか（pstack の `/maintain-formal-verification-skill` は、対象のファイルと、最後に合わせたコミットを記録する）
+- TLA+ や Lean の道具が入っていないときに、`run` を始める前に気づけるようにするか
 - 指摘の `behavior` が `null` のとき（全体にかかわる指摘など）に、実装のどこからやり直すか
 - 同じ指摘がくり返されたら、回数の上限を待たずに止めるか（`docs/research.md` の Orbi の記事）
 - 不安定なテスト（同じコードで落ちたり通ったりする）の扱い
