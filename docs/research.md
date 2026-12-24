@@ -200,6 +200,14 @@ flowsmith が解こうとしている問題は、次の 3 つのどれかとし�
 ### 調査結果への影響
 - 手順書（playbook）そのものは pstack や Matt のスキルにもある。flowsmith に残る差は、手順書を機械で回すこと、合否を機械が外から決めること、その記録（検査証）の 3 つになる。
 
+## 形式検証とテストの使い分け（2026-12-24 追加）
+
+- **pstack**: `/create-formal-verification-skill` は、壊れると利用者が困り、テストがほとんど届かない約束を 1 つ選んで検証する。悪い順番で起きうるかは TLA+ が既定。コードがどんな入力でも正しいかは、コードの上で動く検証器を使い、なければ関数を手で写したモデルではなく、本物のコードを自動生成の入力で試す。どんな大きさでも成り立つ必要があり、範囲を区切るのでは足りないときに証明を使う。わざと壊した版で落ちることを必ず見せる。https://github.com/cursor/plugins/blob/main/pstack/skills/create-formal-verification-skill/SKILL.md
+- **pstack の `/statechart`**: TLA+ のモデルと Lean の証明を図にする。Lean では `sorry`、`native_decide`、独自の前提を不合格にし、`propext`、`Classical.choice`、`Quot.sound` だけを認める。https://github.com/cursor/plugins/blob/main/pstack/skills/statechart/SKILL.md
+- **AWS の Cedar**: Lean で証明するのはモデルで、本物は Rust。両方に同じ入力を大量に渡して結果を比べる。証明の作業で 4 件、自動生成のテストで 21 件のバグを見つけた。https://arxiv.org/html/2407.01688v1
+- **MongoDB**: 動かした記録を TLA+ の仕様と照らし合わせる試みは、約 10 週間かけてうまくいかなかった。仕様からテストを 4,913 件作るやり方はうまくいき、分岐をすべて通った（手書きのテストでは 21%）。https://mongodb.com/blog/post/engineering/conformance-checking-at-mongodb-testing-our-code-matches-our-tla-specs
+- **手元で試したこと**: TLC 1.7.4 は、守るべきことが破れると終了コード 12、守られていれば 0 で終わる。Lean 4.34.1 は、`sorry` のある証明でも、独自の前提を使った証明でも 0 で終わる。`#print axioms` には、それぞれ `sorryAx` と前提の名前が出る。
+
 ## AI にまかせるか、仕組みで仕切るか（2026-12-17 追加）
 
 「1 つの AI に手順書全体をまかせる（A）」か「flowsmith が段階ごとに区切って仕切る（B）」かは、世の中でも議論が続いている。
