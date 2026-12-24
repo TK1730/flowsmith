@@ -1,0 +1,17 @@
+# Git フック。`mise run setup` で入る。
+# mise exec を通し、mise.toml で決めたバージョンの道具を使う。
+pre-commit:
+  piped: true
+  jobs:
+    - name: fmt
+      glob: "*.go"
+      run: mise exec -- golangci-lint fmt {staged_files}
+      stage_fixed: true
+    - name: lint
+      glob: "*.go"
+      run: mise exec -- golangci-lint run
+
+pre-push:
+  jobs:
+    - name: test
+      run: mise exec -- go test ./...

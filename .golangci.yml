@@ -1,0 +1,45 @@
+# リンターとフォーマッターの設定。golangci-lint のバージョンは mise.toml で決める。
+version: "2"
+
+linters:
+  # 標準の組（errcheck、govet、ineffassign、staticcheck、unused）に足す。
+  default: standard
+  enable:
+    - bodyclose # HTTP の応答の閉じ忘れ
+    - copyloopvar # 要らなくなったループ変数のコピー
+    - errorlint # 包まれたエラーを == や型アサーションで比べる誤り
+    - gocritic # よくある書き間違い
+    - gosec # 危ない書き方（コマンドの実行、ファイルの権限など）
+    - misspell # 英単語のつづり
+    - modernize # 新しい Go の書き方への置き換え
+    - nilerr # エラーがあるのに nil を返す誤り
+    - noctx # context を渡さない外部コマンドや HTTP の呼び出し
+    - nolintlint # 理由のない nolint
+    - revive # Go の慣習
+    - unconvert # 要らない型変換
+    - unparam # 使われていない引数
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+
+formatters:
+  enable:
+    - gofumpt # gofmt より厳しい整形
+    - goimports # import の整理
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/TK1730/flowsmith
+
+issues:
+  # 同じ種類の指摘も省略せず、全部出す。
+  max-issues-per-linter: 0
+  max-same-issues: 0

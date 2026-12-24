@@ -1,0 +1,21 @@
+name: CI
+on:
+  push:
+    branches: [claude/project-thread-r86juy]
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          version: 2026.12.16
+          install: false
+      - run: |
+          mise lock --platform linux-x64,linux-arm64,macos-arm64,macos-x64,windows-x64
+          ls -a .mise 2>/dev/null
+          echo BEGINLOCK; cat mise.lock; echo ENDLOCK
