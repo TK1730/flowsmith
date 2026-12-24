@@ -16,27 +16,71 @@ type Ref struct {
 
 // Flow は手順書。
 type Flow struct {
-	File   string
-	Stages []*Stage
+	File        string
+	Description string // 題名の下の文
+	Stages      []*Stage
+}
+
+// Stage は、名前の段階を返す。なければ nil。
+func (f Flow) Stage(name string) *Stage {
+	for _, stage := range f.Stages {
+		if stage.Name == name {
+			return stage
+		}
+	}
+	return nil
+}
+
+// After は、stage の次の段階を返す。最後なら nil。
+func (f Flow) After(stage *Stage) *Stage {
+	if stage.Next != nil {
+		return f.Stage(stage.Next.Name)
+	}
+	if i := slices.Index(f.Stages, stage) + 1; i < len(f.Stages) {
+		return f.Stages[i]
+	}
+	return nil
 }
 
 // Stage は、手順書の 1 つの段階（## の見出し）。
 type Stage struct {
 	Ref
-	Agents []*Agent
-	OnFail *Ref
-	Next   *Ref
+	Agents      []*Agent
+	Split       bool   // ### で分けた段階か
+	Approval    string // 人への質問。空なら聞かない
+	OnFail      *Ref
+	MaxAttempts int // やり直しの上限の回数
+	Next        *Ref
 }
+
+const defaultMaxAttempts = 3
 
 // Agent は、段階の中で動かすエージェント。
 // ### がなければ段階に 1 つ、あれば ### ごとに 1 つになる。
 type Agent struct {
 	Ref
 	Worker         *Ref
-	ForEach        *Ref
+	Instructions   string // キー以外の文
+	WhenChanged    []Ref
+	Setup          []Ref
+	Inputs         []Input
 	Rules          []Ref
 	RequiredSkills []Ref
-	OptionalSkills []Ref
+	OptionalSkills []OptionalSkill
+	ForEach        *Ref
+	Verify         bool // 計画の完了条件を、段階のあとに確かめるか
+}
+
+// Input は、エージェントに渡すもの。Name か Pattern のどちらかが入る。
+type Input struct {
+	Name    string // request、plan、diff
+	Pattern string // ファイルのパスかパターン
+}
+
+// OptionalSkill は、読むかどうかをエージェントが決めるスキル。
+type OptionalSkill struct {
+	Ref
+	When string
 }
 
 // section は、見出し 1 つと、その下に書かれたキー。
@@ -45,6 +89,7 @@ type section struct {
 	level    int
 	settings []*setting
 	children []*section
+	text     []string // キー以外の行
 }
 
 // setting は「キー: 値」の行と、その下に続く「- 」の行。
@@ -76,7 +121,14 @@ var flowKeys = map[string]keySpec{
 	"next":           {stageOnly: true},
 }
 
-var inputNames = []string{"request", "plan", "diff"}
+// inputs に書ける名前。
+const (
+	InputRequest = "request"
+	InputPlan    = "plan"
+	InputDiff    = "diff"
+)
+
+var inputNames = []string{InputRequest, InputPlan, InputDiff}
 
 var (
 	headingLine    = regexp.MustCompile(`^(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$`)
@@ -89,7 +141,7 @@ var (
 
 // LoadFlow は手順書を読む。
 func LoadFlow(root string, config Config, name string) (Flow, []Problem, error) {
-	file := resolve(root, path.Join(config.Flows, name+".md"))
+	file := Resolve(root, path.Join(config.Flows, name+".md"))
 	r := &reporter{file: display(root, file)}
 	text, ok, err := readText(file, r)
 	if err != nil || !ok {
@@ -99,8 +151,9 @@ func LoadFlow(root string, config Config, name string) (Flow, []Problem, error) 
 }
 
 func parseFlow(text string, r *reporter) Flow {
-	flow := Flow{File: r.file}
-	for _, s := range parseSections(text, r) {
+	stages, description := parseSections(text, r)
+	flow := Flow{File: r.file, Description: description}
+	for _, s := range stages {
 		flow.Stages = append(flow.Stages, buildStage(s, r))
 	}
 	if len(flow.Stages) == 0 {
@@ -135,12 +188,13 @@ type flowParser struct {
 	current  *section // いま読んでいる ## か ###。最初の ## より前は nil
 	list     *setting // 「- 」の行を待っているキー
 	hasTitle bool
-	fence    string // 閉じていないコードブロックの記号
-	comment  bool   // 閉じていない HTML コメントの中
+	intro    []string // 最初の ## より前の文
+	fence    string   // 閉じていないコードブロックの記号
+	comment  bool     // 閉じていない HTML コメントの中
 }
 
-// parseSections は ## の一覧を返す。コードブロックと HTML コメントの中は読まない。
-func parseSections(text string, r *reporter) []*section {
+// parseSections は、## の一覧と、題名の下の文を返す。コードブロックと HTML コメントの中は読まない。
+func parseSections(text string, r *reporter) ([]*section, string) {
 	p := &flowParser{r: r}
 	for i, line := range strings.Split(text, "\n") {
 		p.readLine(i+1, line)
@@ -148,16 +202,37 @@ func parseSections(text string, r *reporter) []*section {
 	if !p.hasTitle {
 		r.add(1, "題名（# の見出し）がありません")
 	}
-	return p.stages
+	return p.stages, joinText(p.intro)
+}
+
+func joinText(lines []string) string { return strings.TrimSpace(strings.Join(lines, "\n")) }
+
+// addText は、エージェントに渡す文として 1 行を足す。
+func (p *flowParser) addText(line string) {
+	if p.current == nil {
+		p.intro = append(p.intro, line)
+		return
+	}
+	p.current.text = append(p.current.text, line)
 }
 
 func (p *flowParser) readLine(n int, line string) {
-	if p.skipBlock(line) {
+	switch p.block(line) {
+	case codeBlock:
+		p.list = nil
+		p.addText(line)
+		return
+	case commentBlock: // 書いた人のためのメモなので、エージェントには渡さない
 		p.list = nil
 		return
+	case noBlock:
 	}
 	if m := headingLine.FindStringSubmatch(line); m != nil {
 		p.list = nil
+		if len(m[1]) > 3 {
+			p.addText(line) // #### より深い見出しは、AI への指示の一部
+			return
+		}
 		p.readHeading(n, len(m[1]), m[2])
 		return
 	}
@@ -175,34 +250,39 @@ func (p *flowParser) readLine(n int, line string) {
 	p.readKey(n, line)
 }
 
-// skipBlock は、コードブロックか HTML コメントの中の行なら true を返す。
-func (p *flowParser) skipBlock(line string) bool {
+type blockKind int
+
+const (
+	noBlock blockKind = iota
+	codeBlock
+	commentBlock
+)
+
+// block は、その行がコードブロックか HTML コメントの中かを返す。
+func (p *flowParser) block(line string) blockKind {
 	if p.comment {
 		p.comment = !strings.Contains(line, "-->")
-		return true
+		return commentBlock
 	}
 	m := fenceLine.FindStringSubmatch(line)
 	if p.fence != "" {
 		if m != nil && strings.HasPrefix(m[1], p.fence) && strings.TrimSpace(m[2]) == "" {
 			p.fence = ""
 		}
-		return true
+		return codeBlock
 	}
 	if m != nil {
 		p.fence = m[1]
-		return true
+		return codeBlock
 	}
 	if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "<!--"); ok {
 		p.comment = !strings.Contains(rest, "-->")
-		return true
+		return commentBlock
 	}
-	return false
+	return noBlock
 }
 
 func (p *flowParser) readHeading(n, level int, name string) {
-	if level > 3 {
-		return // #### より深い見出しは、AI への指示の一部
-	}
 	if name == "" {
 		p.r.add(n, "見出しに名前がありません")
 	}
@@ -230,6 +310,7 @@ func (p *flowParser) readHeading(n, level int, name string) {
 func (p *flowParser) readKey(n int, line string) {
 	m := keyLine.FindStringSubmatch(line)
 	if m == nil {
+		p.addText(line)
 		return
 	}
 	indent, key, colon, rest := m[1], m[2], m[3], m[4]
@@ -237,7 +318,8 @@ func (p *flowParser) readKey(n int, line string) {
 	wellFormed := indent == "" && colon == ":" && (rest == "" || rest[0] == ' ' || rest[0] == '\t')
 	switch {
 	case !known && (!wellFormed || p.current == nil):
-		return // ふつうの文（URL など）
+		p.addText(line) // ふつうの文（URL など）
+		return
 	case !known:
 		p.r.add(n, "知らないキーです: %s（指示の文なら、行の先頭を「英単語:」以外の形にしてください）", key)
 		// 下に続く「- 」の行も、このキーのものとして読み飛ばす。
@@ -267,7 +349,7 @@ func (p *flowParser) readKey(n int, line string) {
 }
 
 func buildStage(s *section, r *reporter) *Stage {
-	stage := &Stage{Ref: s.Ref}
+	stage := &Stage{Ref: s.Ref, Split: len(s.children) > 0, MaxAttempts: defaultMaxAttempts}
 	var agentSettings []*setting
 	for _, set := range s.settings {
 		if !checkShape(set, r) {
@@ -278,11 +360,15 @@ func buildStage(s *section, r *reporter) *Stage {
 			continue
 		}
 		switch set.key {
-		case "approval": // 質問の文なので、空でなければよい
+		case "approval":
+			stage.Approval = set.value
 		case "maxAttempts":
-			if n, err := strconv.Atoi(set.value); err != nil || n < 1 {
+			n, err := strconv.Atoi(set.value)
+			if err != nil || n < 1 {
 				r.add(set.line, "maxAttempts には 1 以上の整数を書いてください: %s", set.value)
+				continue
 			}
+			stage.MaxAttempts = n
 		case "onFail":
 			stage.OnFail = &Ref{Name: set.value, Line: set.line}
 		case "next":
@@ -293,7 +379,7 @@ func buildStage(s *section, r *reporter) *Stage {
 	}
 
 	if len(s.children) == 0 {
-		stage.Agents = []*Agent{buildAgent(s.Ref, agentSettings, r)}
+		stage.Agents = []*Agent{buildAgent(s.Ref, joinText(s.text), agentSettings, r)}
 		return stage
 	}
 	for _, set := range agentSettings {
@@ -306,7 +392,7 @@ func buildStage(s *section, r *reporter) *Stage {
 				settings = append(settings, set)
 			}
 		}
-		stage.Agents = append(stage.Agents, buildAgent(child.Ref, settings, r))
+		stage.Agents = append(stage.Agents, buildAgent(child.Ref, joinText(slices.Concat(s.text, []string{""}, child.text)), settings, r))
 	}
 	return stage
 }
@@ -335,8 +421,8 @@ func checkShape(s *setting, r *reporter) bool {
 	return true
 }
 
-func buildAgent(at Ref, settings []*setting, r *reporter) *Agent {
-	agent := &Agent{Ref: at}
+func buildAgent(at Ref, text string, settings []*setting, r *reporter) *Agent {
+	agent := &Agent{Ref: at, Instructions: text, Inputs: []Input{{Name: InputPlan}, {Name: InputDiff}}}
 	hasWorker := false
 	for _, s := range settings {
 		switch s.key {
@@ -354,13 +440,20 @@ func buildAgent(at Ref, settings []*setting, r *reporter) *Agent {
 		case "verify":
 			if s.value != "plan" {
 				r.add(s.line, "verify に書けるのは plan だけです: %s", s.value)
+				continue
 			}
-		case "whenChanged", "setup":
-			quotedItems(s, r)
+			agent.Verify = true
+		case "whenChanged":
+			agent.WhenChanged = quotedItems(s, r)
+			for _, item := range agent.WhenChanged {
+				checkPattern(s.key, item, r)
+			}
+		case "setup":
+			agent.Setup = quotedItems(s, r)
 		case "rules":
 			agent.Rules = quotedItems(s, r)
 		case "inputs":
-			checkInputs(s, r)
+			agent.Inputs = inputs(s, r)
 		case "requiredSkills":
 			for _, item := range s.items {
 				if item.Name == "" {
@@ -393,16 +486,32 @@ func quotedItems(s *setting, r *reporter) []Ref {
 	return refs
 }
 
-func checkInputs(s *setting, r *reporter) {
-	for _, item := range s.items {
-		if !slices.Contains(inputNames, item.Name) && !quoted.MatchString(item.Name) {
-			r.add(item.Line, "inputs に書けるのは %s か、` で囲んだパスです: %s", strings.Join(inputNames, "、"), item.Name)
-		}
+func checkPattern(key string, item Ref, r *reporter) {
+	if !validPattern(item.Name) {
+		r.add(item.Line, "%s のパターンが読めません: %s", key, item.Name)
 	}
 }
 
-func optionalSkills(s *setting, r *reporter) []Ref {
-	var refs []Ref
+func inputs(s *setting, r *reporter) []Input {
+	var list []Input
+	for _, item := range s.items {
+		if slices.Contains(inputNames, item.Name) {
+			list = append(list, Input{Name: item.Name})
+			continue
+		}
+		m := quoted.FindStringSubmatch(item.Name)
+		if m == nil {
+			r.add(item.Line, "inputs に書けるのは %s か、` で囲んだパスです: %s", strings.Join(inputNames, "、"), item.Name)
+			continue
+		}
+		checkPattern(s.key, Ref{Name: m[1], Line: item.Line}, r)
+		list = append(list, Input{Pattern: m[1]})
+	}
+	return list
+}
+
+func optionalSkills(s *setting, r *reporter) []OptionalSkill {
+	var list []OptionalSkill
 	for _, item := range s.items {
 		name, when, _ := strings.Cut(item.Name, ": ")
 		name, when = strings.TrimSpace(name), strings.TrimSpace(when)
@@ -410,7 +519,7 @@ func optionalSkills(s *setting, r *reporter) []Ref {
 			r.add(item.Line, "optionalSkills は「- 名前: 読むとき」の形で書いてください: %s", item.Name)
 			continue
 		}
-		refs = append(refs, Ref{Name: name, Line: item.Line})
+		list = append(list, OptionalSkill{Name: name, Line: item.Line, When: when})
 	}
-	return refs
+	return list
 }

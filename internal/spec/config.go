@@ -3,6 +3,7 @@ package spec
 import (
 	"errors"
 	"io/fs"
+	"path"
 	"path/filepath"
 
 	"go.yaml.in/yaml/v4"
@@ -10,16 +11,26 @@ import (
 
 const defaultConfigFile = ".flowsmith/config.yaml"
 
-// Config は、設定ファイルで決める置き場所。
+// Config は、設定ファイルで決める置き場所と、テストのファイルのパターン。
 type Config struct {
-	Flows   string
-	Workers string
+	Flows     string
+	Workers   string
+	Plans     string
+	Progress  string
+	Runs      string
+	TestFiles []string // 固定の対象になるテスト。空なら固定しない
 }
 
 // LoadConfig は設定ファイルを読む。file が空なら既定の場所を読み、なければ既定の値を返す。
 // file を指定したのにそのファイルがなければ error を返す。
 func LoadConfig(root, file string) (Config, []Problem, error) {
-	config := Config{Flows: ".flowsmith/flows", Workers: ".flowsmith/workers"}
+	config := Config{
+		Flows:    ".flowsmith/flows",
+		Workers:  ".flowsmith/workers",
+		Plans:    ".flowsmith/plans",
+		Progress: ".flowsmith/progress",
+		Runs:     ".flowsmith/runs",
+	}
 	explicit := file != ""
 	if !explicit {
 		file = filepath.Join(root, filepath.FromSlash(defaultConfigFile))
@@ -52,16 +63,40 @@ func LoadConfig(root, file string) (Config, []Problem, error) {
 			}
 		}
 	}
-	var unused string // 検査では使わない置き場所。書き方だけを確かめる
+	// 計画と進み具合は作業のブランチにコミットするので、リポジトリの中でなければならない。
+	pathInRepo := func(target *string) fieldReader {
+		return func(key string, value *yaml.Node) {
+			s, ok := readString("paths."+key, value, r)
+			if !ok {
+				return
+			}
+			if !filepath.IsLocal(filepath.FromSlash(s)) {
+				r.add(value.Line, "paths.%s には、リポジトリの中の場所を、ルートからのパスで書いてください: %s", key, s)
+				return
+			}
+			*target = path.Clean(filepath.ToSlash(s))
+		}
+	}
 	readMapping(node, "設定ファイル", r, map[string]fieldReader{
 		"paths": func(_ string, value *yaml.Node) {
 			readMapping(value, "paths ", r, map[string]fieldReader{
 				"flows":    pathInto(&config.Flows),
 				"workers":  pathInto(&config.Workers),
-				"plans":    pathInto(&unused),
-				"progress": pathInto(&unused),
-				"runs":     pathInto(&unused),
+				"plans":    pathInRepo(&config.Plans),
+				"progress": pathInRepo(&config.Progress),
+				"runs":     pathInto(&config.Runs),
 			})
+		},
+		"testFiles": func(key string, value *yaml.Node) {
+			config.TestFiles = readStringList(key, value, r)
+			if value.Kind == yaml.SequenceNode && len(value.Content) == 0 {
+				r.add(value.Line, "testFiles が空です。固定しないなら、testFiles ごと省いてください")
+			}
+			for i, pattern := range config.TestFiles {
+				if !validPattern(pattern) {
+					r.add(value.Content[i].Line, "testFiles のパターンが読めません: %s", pattern)
+				}
+			}
 		},
 	})
 	return config, r.problems, nil

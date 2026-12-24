@@ -161,7 +161,11 @@ func (c *checker) checkAgent(file string, agent *spec.Agent) error {
 	}
 
 	var seen []string
-	for _, skill := range slices.Concat(agent.RequiredSkills, agent.OptionalSkills) {
+	skills := slices.Clone(agent.RequiredSkills)
+	for _, skill := range agent.OptionalSkills {
+		skills = append(skills, skill.Ref)
+	}
+	for _, skill := range skills {
 		if slices.Contains(seen, skill.Name) {
 			c.add(file, skill.Line, "同じスキルが「%s」に 2 回あります: %s", agent.Name, skill.Name)
 			continue
