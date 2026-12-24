@@ -10,6 +10,17 @@
   ],
   timezone: "Asia/Tokyo",
   schedule: ["* 0-8 * * 1"], // 月曜の朝 9 時まで
+  // 自動マージするのは、1.0 以上の依存のマイナーとパッチの更新だけ（線引きは docs/pull-requests.md）。
+  // GitHub 側の自動マージは、main に必須の検査を設定していないと検査を待たないので使わない。Renovate が検査の合格を待ってマージする。
+  platformAutomerge: false,
+  packageRules: [
+    {
+      matchUpdateTypes: ["minor", "patch"],
+      matchCurrentVersion: "!/^v?0/",
+      automerge: true,
+      minimumReleaseAge: "3 days", // 出たばかりの版の不具合や乗っ取りを避ける
+    },
+  ],
   customManagers: [
     {
       // CI で使う mise 自体のバージョン。標準では見てくれない。
