@@ -1,13 +1,15 @@
 # flowsmith（仮称）
 
-手順書（Markdown）から、coding agent 用のワークフロー定義（TOML / YAML）を作り、CLI で回すツール。
+手順書（Markdown）と役の定義（`worker.md`。先頭の YAML に設定、本文に指示文）をもとに、coding agent を CLI で回すツール。
 流れの例: 計画 → 実装 → 検証 → レビュー → PR 作成 → 振り返り。
 
 ## 今の段階
 
 設計を検討しながら作り始めた段階。動くのは、手順書と役の定義を検査する `flowsmith check` だけ。会話で方針を決めていく。
 
-- 類似ツールの調査: `docs/research.md`（最後に「次に決めたいこと」がある）
+- 決めたことと理由: `docs/decisions.md`
+- 手順書と役の定義の書き方（下書き）: `docs/format.md`（まだ決めていないことは、最後の「決めたいこと」と「後で決めること」にある）
+- 類似ツールの調査: `docs/research.md`
 - 元になる自作ハーネス: `~/workspace/PBT_web_dev/PBT_web/.harness/`
   - `config.json` の `pipeline`（loop: build → verify → review、after: pr → retro）と `checks` / `protected` / `frozen` / `lanes`
   - `factory.py`（順番と差し戻し）、`stages/*.py`（各段階）、`agents/*.toml`（agent 定義）、`prompts/*.md`
