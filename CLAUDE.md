@@ -31,7 +31,7 @@
 
 `.claude/skills/` に Matt Pocock skills と pstack が入っている（一覧と更新の仕方: `docs/skills.md`）。スキルの指示と次の決まりがぶつかったら、こちらを優先する。
 
-- PR のマージと自動マージの設定は、ユーザーの了承なしにしない（pstack の `shipping`、`autopilot-full` など）
+- PR のマージと自動マージの設定は、ユーザーの了承なしにしない（pstack の `shipping`、`autopilot-full` など）。了承ずみなのは、`docs/pull-requests.md` の「審査と自動マージ」の手順どおりのマージだけ
 - 決めたことは `docs/decisions.md` に書く。`docs/adr/` は作らない
 - PR の説明の形は、このリポジトリの決まりに従う。`pr` と pstack の `opening-a-pr` は、中身の考え方だけを使う
 - pstack の文書にある `/pstack:<名前>` と `pstack:<エージェント>` は、`pstack:` を外して読む。サブエージェントを立てるときは `model` を必ず渡す
