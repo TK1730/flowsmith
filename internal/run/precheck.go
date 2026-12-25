@@ -13,7 +13,7 @@ import (
 // suspects は、実装の前に完了条件を動かして見つけた、人に見せたほうがよいもの。
 type suspects struct {
 	passing []string // 実装の前から合格している振る舞い
-	failing []string // 実装の前から落ちているか不安定な、計画全体の完了条件
+	failing []string // 実装の前から落ちているか不安定な、準備のコマンドと計画全体の完了条件
 }
 
 func (p suspects) String() string {
@@ -24,12 +24,15 @@ func (p suspects) String() string {
 		b.WriteString(strings.Join(p.passing, ""))
 	}
 	if len(p.failing) > 0 {
-		b.WriteString("\n注意: 次の完了条件は、実装の前から落ちているか、不安定です。このまま始めると、実装のせいでなくても差し戻しになります。\n" +
+		b.WriteString("\n注意: 次のコマンドは、実装の前から落ちているか、不安定です。このまま始めると、実装のせいでなくても差し戻しになります。\n" +
 			"依存を入れるなどの準備が、作業ツリーでまだ済んでいないだけのこともあります。\n")
 		b.WriteString(strings.Join(p.failing, ""))
 	}
 	return b.String()
 }
+
+// needsPlan は、そのエージェントが承認された計画を使うかを返す。
+func needsPlan(a *spec.Agent) bool { return a.ForEach != nil || a.Verify }
 
 // shortEvidence は、質問に出す出力の行数。全体は記録に残る。
 const shortEvidence = 5
@@ -69,6 +72,9 @@ func (e *engine) findSuspects(ctx context.Context, stage string, plan spec.Plan)
 		}
 		defer c.save(dir)
 	}
+	if found.failing, err = e.prepare(ctx); err != nil {
+		return found, err
+	}
 	for _, b := range plan.Behaviors {
 		started, err := e.started(b)
 		if err != nil {
@@ -97,6 +103,33 @@ func (e *engine) findSuspects(ctx context.Context, stage string, plan spec.Plan)
 		}
 	}
 	return found, nil
+}
+
+// prepare は、計画を使う最初の段階の準備のコマンドを動かし、失敗したものを返す。
+// 依存がないせいで落ちた完了条件を、まだ実装がないせいだと取り違えないようにする。
+func (e *engine) prepare(ctx context.Context) (failing []string, err error) {
+	first := slices.IndexFunc(e.flow.Stages, func(s *spec.Stage) bool { return slices.ContainsFunc(s.Agents, needsPlan) })
+	if first < 0 {
+		return nil, nil
+	}
+	var done []string
+	for _, a := range e.flow.Stages[first].Agents {
+		for _, command := range a.Setup {
+			if slices.Contains(done, command.Name) {
+				continue
+			}
+			done = append(done, command.Name)
+			e.say("  準備: %s", command.Name)
+			result, err := proc.Shell(ctx, e.work.Dir, command.Name, commandTimeout)
+			if err != nil {
+				return nil, err
+			}
+			if !result.OK() {
+				failing = append(failing, checkLine(command.Name, "準備のコマンド。"+exitText(result), result))
+			}
+		}
+	}
+	return failing, nil
 }
 
 // passes は、振る舞いの完了条件が全部通れば、その出力を返す。1 つでも落ちれば、残りは動かさずに空を返す。

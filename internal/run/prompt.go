@@ -31,6 +31,8 @@ type session struct {
 	unit   string // 受け持つ振る舞いの id、全体なら spec.AllBehaviors、区切らない段階なら空
 	dir    string // 記録を置く場所
 	issues []issue
+	// together は、同時に動かすセッションの数。0 なら 1 つだけ。
+	together int
 }
 
 func (s session) name() string {
