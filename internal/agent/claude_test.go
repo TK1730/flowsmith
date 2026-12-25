@@ -68,7 +68,7 @@ const reviewOutput = `{"type":"system","subtype":"init"}
 {"type":"assistant","parent_tool_use_id":"x","message":{"content":[{"type":"tool_use","id":"4","name":"Read","input":{"file_path":"/w/sub"}}]}}
 {"type":"user","parent_tool_use_id":"x","message":{"content":[{"type":"tool_result","tool_use_id":"4"}]}}
 {"type":"user","message":{"content":"文だけ"}}
-{"type":"result","subtype":"success","is_error":false,"result":"done","total_cost_usd":0.5,"structured_output":{"findings":[{"severity":"nit","behavior":null,"file":"a.go","line":3,"reason":"r"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"done","total_cost_usd":0.5,"permission_denials":[{"tool_name":"Bash","tool_use_id":"9","tool_input":{"command":"curl x"}}],"structured_output":{"findings":[{"severity":"nit","behavior":null,"file":"a.go","line":3,"reason":"r"}]}}
 `
 
 func TestReview(t *testing.T) {
@@ -85,6 +85,9 @@ func TestReview(t *testing.T) {
 	}
 	if result.CostUSD != 0.5 || result.Findings == nil || len(*result.Findings) != 1 || (*result.Findings)[0].String() != "a.go:3: r" {
 		t.Errorf("result = %+v", result)
+	}
+	if !slices.Equal(result.Denied, []string{`Bash {"command":"curl x"}`}) {
+		t.Errorf("断られた操作 = %q", result.Denied)
 	}
 	if call.Prompt != "指示\n" {
 		t.Errorf("prompt = %q", call.Prompt)

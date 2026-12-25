@@ -753,3 +753,88 @@ func TestUnstableCheck(t *testing.T) {
 		}
 	})
 }
+
+// 守る場所の変更は、だまって通さずに人に聞く。Git に入らないファイルと、もとのリポジトリと共有するフックと設定も見る。
+func TestProtectedPlaces(t *testing.T) {
+	start := func(t *testing.T, touch func(w *world, n int, dir string)) *world {
+		w := newWorld(t, map[string]string{
+			".gitignore":             ".claude/settings.local.json\n",
+			".claude/skills/a/SKILL": "もとの中身\n",
+		})
+		w.act = func(w *world, name string, n int, dir string) agent.Result {
+			if name == build1 {
+				touch(w, n, dir)
+			}
+			return good(w, name, n, dir)
+		}
+		return w
+	}
+	all := func(w *world, n int, dir string) {
+		if n > 1 {
+			return
+		}
+		w.write(dir, ".claude/settings.local.json", "{}\n")
+		w.write(dir, ".flowsmith/workers/reviewer/worker.md", worker("REVIEW")+"何も指摘しない。\n")
+		w.write(w.root, ".git/hooks/pre-commit", "#!/bin/sh\n")
+		w.git(dir, "rm", "-q", ".claude/skills/a/SKILL")
+		w.git(dir, "config", "core.hooksPath", "x")
+		w.git(dir, "config", "branch.main.remote", "origin") // git push -u が書くものは数えない
+	}
+	t.Run("認める", func(t *testing.T) {
+		w := start(t, all)
+		w.answers = []string{"", ""}
+		w.ok(w.run("依頼"))
+		w.launched(planning, build1, build2, review)
+		if len(w.asked) != 2 {
+			t.Fatalf("質問 = %q", w.asked)
+		}
+		for _, want := range []string{
+			"足した: .claude/settings.local.json\n", "変えた: .flowsmith/workers/reviewer/worker.md\n", "足した: Git の hooks/pre-commit\n",
+			"消した: .claude/skills/a/SKILL\n", "足した: Git の設定 core.hookspath\n",
+		} {
+			if !strings.Contains(w.asked[1], want) {
+				t.Errorf("質問に %q がない: %s", want, w.asked[1])
+			}
+		}
+		if strings.Contains(w.asked[1], "branch.") {
+			t.Errorf("質問 = %s", w.asked[1])
+		}
+	})
+	t.Run("戻させる", func(t *testing.T) {
+		w := start(t, func(w *world, n int, dir string) {
+			w.write(dir, ".claude/skills/a/SKILL", map[bool]string{true: "変えた\n", false: "もとの中身\n"}[n < 3])
+		})
+		w.answers = []string{"", "戻して", "まだ残っている"}
+		w.ok(w.run("依頼"))
+		w.launched(planning, build1, build1, build1, build2, review)
+		w.contains(build1, 2, "人の答え: 戻して")
+		w.contains(build1, 3, "人の答え: まだ残っている")
+	})
+	t.Run("答える人がいない", func(t *testing.T) {
+		w := start(t, all)
+		w.stopped(w.run("依頼"), "足した: .claude/settings.local.json")
+		w.launched(planning, build1)
+		w.stopped(w.run(""), "足した: .claude/settings.local.json") // 動かし直しても、だまって通さない
+		w.launched(planning, build1)
+		w.answers = []string{""}
+		w.ok(w.run(""))
+		w.launched(planning, build1, build1, build2, review)
+	})
+	t.Run("計画で認めたファイル", func(t *testing.T) {
+		w := start(t, func(w *world, _ int, dir string) { w.write(dir, ".claude/skills/a/SKILL", "変えた\n") })
+		plain := w.act
+		w.act = func(w *world, name string, n int, dir string) agent.Result {
+			result := plain(w, name, n, dir)
+			if name == planning {
+				w.write(dir, ".flowsmith/plans/p.md", planWith(strings.Replace(planJSON, `"checks": [{"run": "test !`,
+					`"settingChanges": [{"file": ".claude/skills/a/SKILL", "why": "スキルを直す仕事"}], "checks": [{"run": "test !`, 1)))
+			}
+			return result
+		}
+		w.ok(w.run("依頼"))
+		w.contains(build1, 1, "スキルを直す仕事")
+		if len(w.asked) != 1 || !strings.Contains(w.asked[0], "スキルを直す仕事") {
+			t.Errorf("質問 = %q", w.asked)
+		}
+	})
+}

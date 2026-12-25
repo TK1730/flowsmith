@@ -291,6 +291,7 @@ func (e *engine) startRecord(opts Options) error {
 	runs := spec.Resolve(opts.Root, e.config.Runs)
 	next := resume{Stage: e.firstUnfinished()}
 	mustFails := map[string]string{}
+	var watched map[string]string
 	if len(e.progress.Runs) > 0 {
 		last, err := readRecord(filepath.Join(runs, e.progress.Runs[len(e.progress.Runs)-1]))
 		switch {
@@ -299,6 +300,7 @@ func (e *engine) startRecord(opts Options) error {
 				next = last.Resume
 			}
 			maps.Copy(mustFails, last.MustFails)
+			watched = last.Watched
 		case errors.Is(err, fs.ErrNotExist):
 			e.say("注意: 前の実行の記録がないので、指摘は引き継がれません")
 		default:
@@ -318,7 +320,7 @@ func (e *engine) startRecord(opts Options) error {
 		return err
 	}
 	e.record.Flow, e.record.Plan, e.record.Base = opts.Flow, opts.Plan, e.progress.Base
-	e.record.Resume, e.record.MustFails = next, mustFails
+	e.record.Resume, e.record.MustFails, e.record.Watched = next, mustFails, watched
 	e.progress.Runs = append(e.progress.Runs, name)
 	return e.recordHashes()
 }
@@ -388,12 +390,16 @@ func planSummary(plan spec.Plan, file string) string {
 			writeCheck("  ", c)
 		}
 	}
-	if len(plan.TestChanges) > 0 {
-		b.WriteString("\n直してよいことにする、もとからあるテスト:\n")
-		for _, t := range plan.TestChanges {
-			fmt.Fprintf(&b, "  - %s: %s\n", t.File, t.Why)
+	writeChanges := func(title string, list []spec.FileChange) {
+		if len(list) > 0 {
+			b.WriteString("\n" + title + ":\n")
+		}
+		for _, c := range list {
+			fmt.Fprintf(&b, "  - %s: %s\n", c.File, c.Why)
 		}
 	}
+	writeChanges("直してよいことにする、もとからあるテスト", plan.TestChanges)
+	writeChanges("変えてよいことにする、エージェントの設定など", plan.SettingChanges)
 	return b.String()
 }
 

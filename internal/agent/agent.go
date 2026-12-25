@@ -24,6 +24,7 @@ type Result struct {
 	Findings  *[]Finding // レビュー役の指摘。読み取れなければ nil
 	ReadFiles []string   // Read で開けたファイル
 	Skills    []string   // Skill で開けたスキル
+	Denied    []string   // 許可がなくて断られた操作
 }
 
 // Runner は、エージェントを動かすもの。

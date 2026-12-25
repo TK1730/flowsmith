@@ -30,7 +30,9 @@ type Plan struct {
 	Status      string       `json:"status"`
 	Behaviors   []Behavior   `json:"behaviors"`
 	Checks      []Check      `json:"checks"`
-	TestChanges []TestChange `json:"testChanges"`
+	TestChanges []FileChange `json:"testChanges"`
+	// SettingChanges は、エージェントの設定など、守っている場所のうち変えてよいファイル。
+	SettingChanges []FileChange `json:"settingChanges"`
 }
 
 // Behavior は、期待する振る舞い 1 つ。
@@ -48,8 +50,8 @@ type Check struct {
 	MustFail string `json:"mustFail"` // わざと壊した版を確かめるコマンド。成功したら不合格
 }
 
-// TestChange は、もとからあるテストのうち、直してよいもの。
-type TestChange struct {
+// FileChange は、ふだんは変えられないファイルのうち、変えてよいもの。
+type FileChange struct {
 	File string `json:"file"`
 	Why  string `json:"why"`
 }
@@ -152,11 +154,15 @@ func (p Plan) validate() error {
 		need(at+" の why", c.Why)
 		c.validate(at, add)
 	}
-	for i, t := range p.TestChanges {
-		at := fmt.Sprintf("testChanges[%d]", i)
-		need(at+" の file", t.File)
-		need(at+" の why", t.Why)
+	allowed := func(key string, list []FileChange) {
+		for i, c := range list {
+			at := fmt.Sprintf("%s[%d]", key, i)
+			need(at+" の file", c.File)
+			need(at+" の why", c.Why)
+		}
 	}
+	allowed("testChanges", p.TestChanges)
+	allowed("settingChanges", p.SettingChanges)
 	return errors.Join(problems...)
 }
 
@@ -199,8 +205,17 @@ func (p Plan) Behavior(id string) (Behavior, bool) {
 
 // AllowsTestChange は、もとからあるテスト file を直してよいと書いてあるかを返す。
 func (p Plan) AllowsTestChange(file string) bool {
-	return slices.ContainsFunc(p.TestChanges, func(t TestChange) bool {
-		return path.Clean(filepath.ToSlash(t.File)) == file
+	return allows(p.TestChanges, file)
+}
+
+// AllowsSettingChange は、守っている場所の file を変えてよいと書いてあるかを返す。
+func (p Plan) AllowsSettingChange(file string) bool {
+	return allows(p.SettingChanges, file)
+}
+
+func allows(list []FileChange, file string) bool {
+	return slices.ContainsFunc(list, func(c FileChange) bool {
+		return path.Clean(filepath.ToSlash(c.File)) == file
 	})
 }
 

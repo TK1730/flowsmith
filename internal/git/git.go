@@ -52,6 +52,22 @@ func (r Repo) Branch(ctx context.Context) (string, error) {
 	return r.line(ctx, "branch", "--show-current")
 }
 
+// CommonDir は、作業ツリーどうしで共有する .git の場所を返す。
+func (r Repo) CommonDir(ctx context.Context) (string, error) {
+	return r.line(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+}
+
+// LocalConfig は、このリポジトリの設定を、キーごとに返す。同じキーが 2 つ以上あれば、値を改行でつなぐ。
+func (r Repo) LocalConfig(ctx context.Context) (map[string]string, error) {
+	out, err := r.run(ctx, nil, "", "config", "--local", "--list", "-z")
+	values := map[string]string{}
+	for _, entry := range fields(out) {
+		key, value, _ := strings.Cut(entry, "\n")
+		values[key] += value + "\n"
+	}
+	return values, err
+}
+
 // HasBranch は、手元にそのブランチがあるかを返す。
 func (r Repo) HasBranch(ctx context.Context, name string) (bool, error) {
 	out, err := r.line(ctx, "for-each-ref", "--format=%(refname)", "refs/heads/"+name)
