@@ -208,7 +208,6 @@ func (e *engine) runStage(ctx context.Context, stage *spec.Stage) (*failure, err
 			e.progress.Approval = nil
 			e.plan = spec.Plan{}
 		}
-		needsPlan := func(a *spec.Agent) bool { return a.ForEach != nil || a.Verify }
 		if e.progress.Approval == nil && slices.ContainsFunc(stage.Agents, needsPlan) {
 			return nil, e.stop("「%s」には承認された計画が要ります。前の段階に approval を書くか、status が approved の計画（%s）をコミットしてから始めてください", stage.Name, e.planFile)
 		}

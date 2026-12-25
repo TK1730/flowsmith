@@ -30,7 +30,7 @@ func (t *terminal) Approve(ctx context.Context, question string) (string, error)
 		case "y", "yes", "ｙ", "はい", "承認": // 日本語入力のままでも、差し戻しと取り違えない
 			return "", nil
 		case "n", "no", "ｎ", "いいえ":
-			fmt.Fprintln(t.out, "直してほしいことを文で書いてください。そのまま、計画を書く役に渡します。")
+			fmt.Fprintln(t.out, "直してほしいことを文で書いてください。そのまま、直す役に渡します。")
 		default:
 			return answer, nil
 		}

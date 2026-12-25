@@ -838,3 +838,19 @@ func TestProtectedPlaces(t *testing.T) {
 		}
 	})
 }
+
+func TestPrecheckRunsSetup(t *testing.T) {
+	w := newWorld(t, map[string]string{
+		".flowsmith/flows/f.md": strings.Replace(flow, "forEach: behavior\n", "forEach: behavior\nsetup:\n- `touch ready`\n- `test -f lib`\n", 1),
+	})
+	ready := strings.Replace(planJSON, "test -f two", "test -f ready", 1) // 準備が済めば、何も作らなくても合格する
+	w.act = func(w *world, _ string, _ int, dir string) agent.Result {
+		w.write(dir, ".flowsmith/plans/p.md", planWith(ready))
+		return agent.Result{}
+	}
+	w.stopped(w.run("依頼"), "承認を待っています")
+	w.launched(planning)
+	if asked := w.asked[len(w.asked)-1]; !strings.Contains(asked, "- B2: ふたつめ") || !strings.Contains(asked, "$ test -f lib（準備のコマンド。") {
+		t.Errorf("質問 = %q", asked)
+	}
+}
