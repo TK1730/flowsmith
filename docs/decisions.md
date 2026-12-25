@@ -137,6 +137,12 @@
 - **理由**: ユーザーの判断。`mise.toml` と `mise.lock` も更新でき、道具の版を手で上げなくて済む。
 - **選ばなかった案**: 更新も Dependabot に任せる（`mise.toml` を見てくれない）。
 
+### 開発に使うスキルは、ファイルとしてリポジトリに置く
+
+- **決めたこと**: Matt Pocock skills と pstack から選んだ 80 個を、`npx skills add` で `.claude/skills/` に置き、コミットまで固定する。pstack は、本家の `cursor/plugins` にある Claude Code 向けのものを使う。一覧と、入れなかったものは `docs/skills.md` に書く。
+- **理由**: 入れることはユーザーの希望。入れ方は Claude に任された。クラウドのスレッドは、リポジトリの設定に書いたプラグインの配布元を追加しない（https://code.claude.com/docs/en/plugins/loading ）ので、ファイルで置くのが確実。スキルの版を `skills-lock.json` で固定する 2026-12-17 の決定とも合う。
+- **選ばなかった案**: `.claude/settings.json` でプラグインを有効にする（クラウドで読み込まれず、版も勝手に上がりうる）、第三者の移植 `michael-denyer/pstack-claude` を使う（本家が Claude Code に対応したので要らない。起動時に動くフックも付いている）。
+
 ### 手順書の書き間違いは、見すごさずに止める
 
 - **決めたこと**: 段階の中で行の先頭が「英単語: 」の行は、すべてキーとして扱い、知らない単語なら `flowsmith check` で不備にする。コロンが全角の行なども不備にする。
