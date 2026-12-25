@@ -84,18 +84,23 @@ func readString(key string, node *yaml.Node, r *reporter) (string, bool) {
 	return node.Value, true
 }
 
-func readStringList(key string, node *yaml.Node, r *reporter) {
+// readStringList は文字列の一覧を読む。読めない項目があれば、そこは空の文字列になる。
+func readStringList(key string, node *yaml.Node, r *reporter) []string {
 	if node.Kind != yaml.SequenceNode {
 		r.add(node.Line, "%s には文字列の一覧を書いてください", key)
-		return
+		return nil
 	}
-	for _, item := range node.Content {
-		readString(key, deref(item), r)
+	list := make([]string, len(node.Content))
+	for i, item := range node.Content {
+		list[i], _ = readString(key, deref(item), r)
 	}
+	return list
 }
 
-func readStringMap(key string, node *yaml.Node, r *reporter) {
+func readStringMap(key string, node *yaml.Node, r *reporter) map[string]string {
+	entries := map[string]string{}
 	eachEntry(node, key+" ", r, func(name string, _, value *yaml.Node) {
-		readString(key+"."+name, value, r)
+		entries[name], _ = readString(key+"."+name, value, r)
 	})
+	return entries
 }

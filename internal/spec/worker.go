@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -17,12 +18,28 @@ var workerRoles = []string{"CUSTOM", "FOREMAN", "MAIN", "TRIAGE", "SPEC", "IMPLE
 
 // Worker は役の定義。
 type Worker struct {
-	Role string
+	Role            string
+	Model           string
+	ReasoningLevel  string // 空なら CLI の既定
+	BudgetUSD       float64
+	Timeout         time.Duration // 0 なら上限なし
+	DisallowedTools []string
+	MCPServers      map[string]MCPServer
+	Instructions    string // 本文
+}
+
+// MCPServer は、エージェントに使わせる MCP サーバー。Command か URL のどちらかが入る。
+type MCPServer struct {
+	Command string
+	Args    []string
+	Env     map[string]string
+	URL     string
+	Headers map[string]string
 }
 
 // LoadWorker は、役の定義（worker.md）を読む。
 func LoadWorker(root string, config Config, name string) (Worker, []Problem, error) {
-	file := resolve(root, path.Join(config.Workers, name, "worker.md"))
+	file := Resolve(root, path.Join(config.Workers, name, "worker.md"))
 	r := &reporter{file: display(root, file)}
 	text, ok, err := readText(file, r)
 	if err != nil || !ok {
@@ -32,7 +49,7 @@ func LoadWorker(root string, config Config, name string) (Worker, []Problem, err
 }
 
 func parseWorker(text string, r *reporter) Worker {
-	worker := Worker{Role: "CUSTOM"}
+	worker := Worker{Role: "CUSTOM", MCPServers: map[string]MCPServer{}}
 	front, body, ok := splitFrontMatter(text)
 	if !ok {
 		r.add(1, "先頭に、--- で囲んだ YAML の設定がありません")
@@ -41,6 +58,8 @@ func parseWorker(text string, r *reporter) Worker {
 	if strings.TrimSpace(body) == "" {
 		r.add(1, "本文に、エージェントへの指示文がありません")
 	}
+
+	worker.Instructions = strings.TrimSpace(body)
 
 	before := len(r.problems)
 	node := parseYAML(front, 2, r)
@@ -67,19 +86,21 @@ func parseWorker(text string, r *reporter) Worker {
 		},
 		"harness": func(_ string, value *yaml.Node) {
 			hasHarness = true
-			readHarness(value, r)
+			readHarness(value, &worker, r)
 		},
 		"model": func(_ string, value *yaml.Node) {
 			r.add(value.Line, "model は単独では書けません。harness の下に書いてください")
 		},
 		"mcpServers": func(_ string, value *yaml.Node) {
 			eachEntry(value, "mcpServers ", r, func(name string, _, server *yaml.Node) {
-				readMCPServer(name, server, r)
+				worker.MCPServers[name] = readMCPServer(name, server, r)
 			})
 		},
-		"budgetUsd":       func(key string, value *yaml.Node) { readPositive(key, value, r) },
-		"timeoutMinutes":  func(key string, value *yaml.Node) { readPositive(key, value, r) },
-		"disallowedTools": func(key string, value *yaml.Node) { readStringList(key, value, r) },
+		"budgetUsd": func(key string, value *yaml.Node) { worker.BudgetUSD = readPositive(key, value, r) },
+		"timeoutMinutes": func(key string, value *yaml.Node) {
+			worker.Timeout = time.Duration(readPositive(key, value, r) * float64(time.Minute))
+		},
+		"disallowedTools": func(key string, value *yaml.Node) { worker.DisallowedTools = readStringList(key, value, r) },
 	})
 	if !hasHarness {
 		r.add(1, "harness がありません。動かす CLI とモデルを書いてください")
@@ -87,7 +108,7 @@ func parseWorker(text string, r *reporter) Worker {
 	return worker
 }
 
-func readHarness(node *yaml.Node, r *reporter) {
+func readHarness(node *yaml.Node, worker *Worker, r *reporter) {
 	hasType, hasModel := false, false
 	readMapping(node, "harness ", r, map[string]fieldReader{
 		"type": func(_ string, value *yaml.Node) {
@@ -98,9 +119,11 @@ func readHarness(node *yaml.Node, r *reporter) {
 		},
 		"model": func(_ string, value *yaml.Node) {
 			hasModel = true
-			readString("harness.model", value, r)
+			worker.Model, _ = readString("harness.model", value, r)
 		},
-		"reasoningLevel": func(_ string, value *yaml.Node) { readString("harness.reasoningLevel", value, r) },
+		"reasoningLevel": func(_ string, value *yaml.Node) {
+			worker.ReasoningLevel, _ = readString("harness.reasoningLevel", value, r)
+		},
 	})
 	if node.Kind != yaml.MappingNode {
 		return
@@ -113,25 +136,25 @@ func readHarness(node *yaml.Node, r *reporter) {
 	}
 }
 
-func readMCPServer(name string, node *yaml.Node, r *reporter) {
+func readMCPServer(name string, node *yaml.Node, r *reporter) MCPServer {
+	var server MCPServer
 	what := "mcpServers." + name
 	var keys []string
-	field := func(read func(string, *yaml.Node, *reporter)) fieldReader {
+	field := func(read func(key string, value *yaml.Node)) fieldReader {
 		return func(key string, value *yaml.Node) {
 			keys = append(keys, key)
-			read(what+"."+key, value, r)
+			read(what+"."+key, value)
 		}
 	}
-	text := func(key string, value *yaml.Node, r *reporter) { readString(key, value, r) }
 	readMapping(node, what+" ", r, map[string]fieldReader{
-		"command": field(text),
-		"args":    field(readStringList),
-		"env":     field(readStringMap),
-		"url":     field(text),
-		"headers": field(readStringMap),
+		"command": field(func(key string, value *yaml.Node) { server.Command, _ = readString(key, value, r) }),
+		"args":    field(func(key string, value *yaml.Node) { server.Args = readStringList(key, value, r) }),
+		"env":     field(func(key string, value *yaml.Node) { server.Env = readStringMap(key, value, r) }),
+		"url":     field(func(key string, value *yaml.Node) { server.URL, _ = readString(key, value, r) }),
+		"headers": field(func(key string, value *yaml.Node) { server.Headers = readStringMap(key, value, r) }),
 	})
 	if node.Kind != yaml.MappingNode {
-		return
+		return server
 	}
 
 	has := func(key string) bool { return slices.Contains(keys, key) }
@@ -143,14 +166,17 @@ func readMCPServer(name string, node *yaml.Node, r *reporter) {
 	case has("url") && (has("args") || has("env")):
 		r.add(node.Line, "%s の args と env は、command と一緒に使うキーです", what)
 	}
+	return server
 }
 
-func readPositive(key string, node *yaml.Node, r *reporter) {
+func readPositive(key string, node *yaml.Node, r *reporter) float64 {
 	var n float64
 	numeric := node.Kind == yaml.ScalarNode && (node.ShortTag() == "!!int" || node.ShortTag() == "!!float")
 	if !numeric || node.Decode(&n) != nil || !(n > 0) || math.IsInf(n, 0) {
 		r.add(node.Line, "%s には 0 より大きい数を書いてください", key)
+		return 0
 	}
+	return n
 }
 
 // splitFrontMatter は、先頭の --- で囲んだ部分と、そのあとの本文に分ける。

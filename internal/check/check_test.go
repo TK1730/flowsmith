@@ -259,6 +259,14 @@ func TestConfig(t *testing.T) {
 		".flowsmith/config.yaml:2: paths の知らないキーです: flow",
 		".flowsmith/config.yaml:3: 設定ファイルの知らないキーです: protected")
 
+	files[".flowsmith/config.yaml"] = "paths:\n  plans: ../plans\ntestFiles:\n  - \"**/*_test.go\"\n  - \"a[\"\n"
+	expect(t, problems(t, files, ""),
+		".flowsmith/config.yaml:2: paths.plans には、リポジトリの中",
+		".flowsmith/config.yaml:5: testFiles のパターンが読めません: a[")
+
+	files[".flowsmith/config.yaml"] = "testFiles: []\n"
+	expect(t, problems(t, files, ""), ".flowsmith/config.yaml:1: testFiles が空です")
+
 	files[".flowsmith/config.yaml"] = "# 全部省く\n"
 	expect(t, problems(t, files, ""))
 }

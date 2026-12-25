@@ -15,14 +15,14 @@ var skillName = regexp.MustCompile(`(?m)^name:[ \t]*(.+?)[ \t]*$`)
 
 // Skills は、リポジトリにあるスキル。
 type Skills struct {
-	names map[string]bool
+	files map[string][]string // name ごとの SKILL.md（ルートからのパス）
 	// SKILL.md の name と違うディレクトリ名。書き間違いを知らせるのに使う。
 	nameByDir map[string]string
 }
 
 // LoadSkills は、リポジトリにあるスキルを探す。
 func LoadSkills(root string) (Skills, error) {
-	skills := Skills{names: map[string]bool{}, nameByDir: map[string]string{}}
+	skills := Skills{files: map[string][]string{}, nameByDir: map[string]string{}}
 	for _, dir := range skillDirs {
 		base := filepath.Join(root, filepath.FromSlash(dir))
 		files, err := names(base, "*/SKILL.md")
@@ -41,7 +41,7 @@ func LoadSkills(root string) (Skills, error) {
 			front, _, _ := splitFrontMatter(text)
 			if m := skillName.FindStringSubmatch(front); m != nil {
 				name := strings.Trim(m[1], `"'`)
-				skills.names[name] = true
+				skills.files[name] = append(skills.files[name], path.Join(dir, file))
 				skills.nameByDir[path.Dir(file)] = name
 			}
 		}
@@ -50,7 +50,11 @@ func LoadSkills(root string) (Skills, error) {
 }
 
 // Has は、その name のスキルがあるかを返す。
-func (s Skills) Has(name string) bool { return s.names[name] }
+func (s Skills) Has(name string) bool { return len(s.files[name]) > 0 }
+
+// Files は、その name のスキルの SKILL.md を、ルートからのパスで返す。
+// 同じスキルが .agents/skills と .claude/skills の両方にあれば、両方を返す。
+func (s Skills) Files(name string) []string { return s.files[name] }
 
 // NameInDir は、dir という名前のディレクトリにあるスキルの name を返す。
 func (s Skills) NameInDir(dir string) (string, bool) {
