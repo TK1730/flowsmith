@@ -37,6 +37,8 @@ type progress struct {
 type approval struct {
 	Stage string `json:"stage"` // 承認した段階。人が先に承認していた計画なら空
 	Hash  string `json:"hash"`
+	// Checked は、実装の前に完了条件を動かした結果を、人が見たか、見せるものがなかったこと。
+	Checked bool `json:"checked"`
 }
 
 type behaviorState struct {
@@ -73,11 +75,10 @@ func (p *progress) syncStages(flow spec.Flow) {
 func (p *progress) syncBehaviors(plan spec.Plan) error {
 	var behaviors ordered[behaviorState]
 	for _, b := range plan.Behaviors {
-		text, err := json.Marshal(b)
+		hash, err := behaviorHash(b)
 		if err != nil {
 			return err
 		}
-		hash := spec.Hash(text)
 		state, ok := p.Behaviors.get(b.ID)
 		if !ok || state.Hash != hash {
 			state = behaviorState{Attempts: state.Attempts, Commits: state.Commits, Hash: hash}
@@ -89,6 +90,11 @@ func (p *progress) syncBehaviors(plan spec.Plan) error {
 	}
 	p.Behaviors = behaviors
 	return nil
+}
+
+func behaviorHash(b spec.Behavior) (string, error) {
+	text, err := json.Marshal(b)
+	return spec.Hash(text), err
 }
 
 // update は、振る舞い 1 つの状態を書き換える。計画にない id なら何もしない。
