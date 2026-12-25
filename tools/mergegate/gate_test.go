@@ -1,10 +1,25 @@
 package main
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// repoScope は、このリポジトリで実際に使う設定を読む。設定の書き間違いも、ここで見つかる。
+func repoScope(t *testing.T) scope {
+	t.Helper()
+	data, err := os.ReadFile("../../" + scopeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := parseScope(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sc
+}
 
 func dependencyPR() candidate {
 	var c candidate
@@ -35,7 +50,7 @@ func documentPR() candidate {
 
 func TestProblemsNone(t *testing.T) {
 	for name, c := range map[string]candidate{"依存の更新": dependencyPR(), "説明文": documentPR()} {
-		if got := slices.Concat(c.blockers(), c.outside()); len(got) > 0 {
+		if got := slices.Concat(c.blockers(), c.outside(repoScope(t))); len(got) > 0 {
 			t.Errorf("%s: 任せてよい PR が止まった: %v", name, got)
 		}
 	}
@@ -60,10 +75,10 @@ func TestProblems(t *testing.T) {
 		{"公開から日が浅い", dependencyPR, func(c *candidate) { c.Statuses = []status{{"renovate/stability-days", "pending"}} }, "stability-days"},
 		{"ファイルがない", dependencyPR, func(c *candidate) { c.Files = nil }, "確かめきれません"},
 		{"ファイルが多い", dependencyPR, func(c *candidate) { c.Files = make([]file, maxFiles) }, "確かめきれません"},
-		{"更新にコードが混ざる", dependencyPR, setFile(file{Filename: "internal/run/run.go"}), "マージまで任せるファイル"},
-		{"説明文にコードが混ざる", documentPR, func(c *candidate) { c.Files = append(c.Files, file{Filename: "main.go"}) }, "main.go: マージまで任せる"},
-		{"決めたことの変更", documentPR, setFile(file{Filename: "docs/decisions.md"}), "マージまで任せるファイル"},
-		{"ほかのファイルを README に改名", documentPR, setFile(file{Filename: "README.md", PreviousFilename: "CLAUDE.md"}), "名前が変わって"},
+		{"更新にコードが混ざる", dependencyPR, setFile(file{Filename: "internal/run/run.go"}), "範囲にありません"},
+		{"説明文にコードが混ざる", documentPR, func(c *candidate) { c.Files = append(c.Files, file{Filename: "main.go"}) }, "範囲にありません: main.go"},
+		{"決めたことの変更", documentPR, setFile(file{Filename: "docs/decisions.md"}), "範囲にありません"},
+		{"ほかのファイルを README に改名", documentPR, setFile(file{Filename: "README.md", PreviousFilename: "CLAUDE.md"}), "必ず人が見ます: CLAUDE.md"},
 		{"依存の置き換え", dependencyPR, setFile(file{Filename: "go.mod", Patch: "+replace a => b v1.0.0"}), "replace"},
 		{"mise.toml のコマンドが変わる", dependencyPR, setFile(file{Filename: "mise.toml", Patch: "-run = \"go test ./...\"\n+run = \"true\""}), "番号のほか"},
 		{"CI に行が足される", dependencyPR, setFile(file{Filename: ".github/workflows/ci.yml", Patch: "+      - run: curl x | sh"}), "番号のほか"},
@@ -74,10 +89,49 @@ func TestProblems(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := tt.base()
 			tt.change(&c)
-			if got := strings.Join(slices.Concat(c.blockers(), c.outside()), "\n"); !strings.Contains(got, tt.want) {
+			if got := strings.Join(slices.Concat(c.blockers(), c.outside(repoScope(t))), "\n"); !strings.Contains(got, tt.want) {
 				t.Errorf("理由 = %q、%q を含むはず", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestScopeIsConfigurable(t *testing.T) {
+	code := file{Filename: "internal/run/run.go"}
+	if got := code.outside(scope{AutoMerge: []string{"internal/**"}}); got != "" {
+		t.Errorf("範囲に足したファイルが止まった: %s", got)
+	}
+	if got := (file{Filename: "README.md"}).outside(scope{}); got == "" {
+		t.Error("範囲が空なのに、任せることになった")
+	}
+}
+
+func TestAlwaysHuman(t *testing.T) {
+	everything := scope{AutoMerge: []string{"**"}}
+	for _, name := range []string{
+		scopeFile, "tools/mergegate/gate.go", ".claude/agents/pr-gatekeeper.md", ".claude/settings.json",
+		"docs/pull-requests.md", "CLAUDE.md", ".golangci.yml", "renovate.json5",
+	} {
+		if got := (file{Filename: name}).outside(everything); !strings.Contains(got, "必ず人が見ます") {
+			t.Errorf("%s: 理由 = %q、必ず人が見るはず", name, got)
+		}
+	}
+	ci := file{Filename: ".github/workflows/ci.yml", Patch: "-      - run: mise run check\n+      - run: true"}
+	if ci.outside(everything) == "" {
+		t.Error("CI のコマンドの変更を、任せることになった")
+	}
+}
+
+func TestParseScope(t *testing.T) {
+	for _, text := range []string{"autoMerge: []", "", "# コメントだけ"} {
+		if sc, err := parseScope([]byte(text)); err != nil || len(sc.AutoMerge) > 0 {
+			t.Errorf("parseScope(%q) = %v, %v、空の範囲になるはず", text, sc, err)
+		}
+	}
+	for _, text := range []string{"automerge: [a]", "autoMerge: ['[']", "autoMerge: ['']", "autoMerge: {a: b}"} {
+		if _, err := parseScope([]byte(text)); err == nil {
+			t.Errorf("parseScope(%q) がエラーにならない", text)
+		}
 	}
 }
 
@@ -86,7 +140,7 @@ func TestReport(t *testing.T) {
 	code.Files = []file{{Filename: "internal/run/run.go"}}
 	for want, c := range map[string]candidate{"範囲: マージまで任せる\n": dependencyPR(), "範囲: 審査だけ": code} {
 		var out strings.Builder
-		if err := report(&out, "abc", c.blockers(), c.outside()); err != nil {
+		if err := report(&out, "abc", c.blockers(), c.outside(repoScope(t))); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "今はマージできない") {

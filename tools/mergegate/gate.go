@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/bmatcuk/doublestar/v4"
 )
 
 // 1 回で読めるファイルの数。これ以上は一部しか確かめられない。
@@ -63,13 +65,13 @@ func (c candidate) blockers() []string {
 }
 
 // outside は、審査役にマージまで任せる範囲から外れている所を返す。だれが出した PR かでは分けない。
-func (c candidate) outside() []string {
+func (c candidate) outside(sc scope) []string {
 	if n := len(c.Files); n == 0 || n >= maxFiles {
 		return []string{fmt.Sprintf("変えたファイルを確かめきれません（%d 個）", n)}
 	}
 	var out []string
 	for _, f := range c.Files {
-		if p := f.outside(); p != "" {
+		if p := f.outside(sc); p != "" {
 			out = append(out, f.Filename+": "+p)
 		}
 	}
@@ -97,31 +99,48 @@ func (c candidate) checkProblems() []string {
 	return out
 }
 
-var workflowFile = regexp.MustCompile(`^\.github/workflows/[^/]+\.ya?ml$`)
+// alwaysHuman は、範囲の設定に何を書いても人が見るファイル。
+// ここを任せると、範囲や審査の決まりを、審査される側が書き換えられる。
+var alwaysHuman = []string{
+	scopeFile,
+	"tools/mergegate/**",
+	".claude/agents/pr-gatekeeper.md",
+	".claude/settings*.json",
+	"docs/pull-requests.md",
+	"CLAUDE.md",
+	".golangci.yml",
+	"renovate.json5",
+}
 
-// outside は、任せる範囲から外れる理由を返す。範囲を広げるときは、ここに足す。
-func (f file) outside() string {
+// versionFiles は、番号だけの変更なら任せてよいファイル。同じファイルに、検査で動かすコマンドも書いてある。
+var versionFiles = []string{"mise.toml", ".github/workflows/**"}
+
+func (f file) outside(sc scope) string {
+	names := []string{f.Filename}
 	if f.PreviousFilename != "" {
-		return "ファイルの名前が変わっています"
+		names = append(names, f.PreviousFilename)
 	}
-	switch {
-	case f.Filename == "README.md" || f.Filename == "docs/research.md":
-		return ""
-	case f.Filename == "go.sum" || f.Filename == "mise.lock":
-		return ""
-	case f.Filename == "go.mod":
-		if f.Patch == "" || slices.ContainsFunc(changedLines(f.Patch, '+'), func(l string) bool { return strings.Contains(l, "=>") }) {
+	for _, name := range names {
+		switch {
+		case matchAny(alwaysHuman, name):
+			return "審査の仕組みなので、必ず人が見ます: " + name
+		case !matchAny(sc.AutoMerge, name):
+			return "マージまで任せる範囲にありません: " + name
+		case matchAny(versionFiles, name) && !onlyVersionsChanged(f.Patch):
+			return "バージョンの番号のほかも変わっています"
+		case name == "go.mod" && replacesModule(f.Patch):
 			return "依存の置き換え（replace）があるか、差分を読めません"
 		}
-		return ""
-	case f.Filename == "mise.toml" || workflowFile.MatchString(f.Filename):
-		// 道具の番号と同じファイルに、CI で動かすコマンドも書いてある。
-		if !onlyVersionsChanged(f.Patch) {
-			return "バージョンの番号のほかも変わっています"
-		}
-		return ""
 	}
-	return "マージまで任せるファイルではありません"
+	return ""
+}
+
+func matchAny(patterns []string, name string) bool {
+	return slices.ContainsFunc(patterns, func(p string) bool { return doublestar.MatchUnvalidated(p, name) })
+}
+
+func replacesModule(patch string) bool {
+	return patch == "" || slices.ContainsFunc(changedLines(patch, '+'), func(l string) bool { return strings.Contains(l, "=>") })
 }
 
 var versionText = regexp.MustCompile(`\b(?:[0-9a-f]{40}|v?\d+(?:\.\d+)*(?:-[0-9A-Za-z.]+)?)\b`)

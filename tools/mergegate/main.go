@@ -1,7 +1,7 @@
 // Command mergegate は、審査役のエージェントが認めた PR を、機械でも確かめてからマージする。
 //
 // エージェントの判断が誤っていたり、リリースノートなどの外の文章に誘導されたりしても、
-// 決めた範囲の外の PR はマージしない。範囲は docs/pull-requests.md の「自動マージ」にある。
+// 決めた範囲の外の PR はマージしない。範囲は .github/merge-scope.yaml で決める。
 package main
 
 import (
@@ -44,7 +44,11 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	blockers, outside := c.blockers(), c.outside()
+	sc, err := fetchScope(ctx)
+	if err != nil {
+		return err
+	}
+	blockers, outside := c.blockers(), c.outside(sc)
 	if !merge {
 		return report(stdout, c.PR.Head.SHA, blockers, outside)
 	}
@@ -110,6 +114,15 @@ func fetch(ctx context.Context, number int) (candidate, error) {
 	}
 	c.Statuses = status.Statuses
 	return c, nil
+}
+
+// fetchScope は、いつも main の設定を読む。手元や PR のブランチにある設定は使わない。
+func fetchScope(ctx context.Context) (scope, error) {
+	var content struct{ Content []byte }
+	if err := api(ctx, &content, fmt.Sprintf("repos/%s/contents/%s?ref=main", repo, scopeFile)); err != nil {
+		return scope{}, err
+	}
+	return parseScope(content.Content)
 }
 
 func api(ctx context.Context, out any, args ...string) error {
