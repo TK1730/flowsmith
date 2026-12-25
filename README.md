@@ -22,6 +22,8 @@ go run ./cmd/flowsmith run feature --plan login-reset  # 止まったものを�
 
 `run` は、手順書のとおりにエージェントを動かし、合否を決める。要るのは、Git と、サインインした [Claude Code](https://code.claude.com/docs/)（2.1.259 以降）。作業は `.flowsmith/worktrees/` の中の別のブランチで行い、もとの作業ツリーは変えない。くわしい動きは [docs/format.md](docs/format.md) の「run の動き」にある。
 
+`run` は、AI が書いたコードとテストを、使う人の権限で動かす。無人で回すなら、コンテナなどの囲いの中で動かす（[docs/isolation.md](docs/isolation.md)）。
+
 ## 開発
 
 必要なのは Git と [mise](https://mise.jdx.dev/) だけ。Go やリンターは mise が、`mise.toml` に書いたバージョンで入れる。

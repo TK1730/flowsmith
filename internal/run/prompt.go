@@ -91,6 +91,9 @@ func (e *engine) prompt(s session, diff string) (string, error) {
 		b.section("指摘の返し方", reviewGuide)
 	}
 	b.section("テストの決まり", e.testRules(s))
+	if !s.review() {
+		b.section("変えてはいけない場所", e.protectedRules())
+	}
 
 	if !s.review() && len(s.issues) > 0 {
 		var list strings.Builder
@@ -214,6 +217,14 @@ func (e *engine) goalSections(b *promptBuilder, s session) {
 	}
 }
 
+func (e *engine) protectedRules() string {
+	text := "`" + strings.Join(protectedDirs, "/`、`") + "/` の中と、Git のフックと設定は変えない。変えると、そこで人に確認が行く。計画と進み具合のファイルは、上に書いた決まりに従う。\n"
+	if list := changeList(e.plan.SettingChanges); list != "" {
+		text += "\n次のファイルだけは、書いてある理由の範囲で変えてよい。\n\n" + list
+	}
+	return text
+}
+
 func commitRule(unit string) string {
 	return "コミットは細かく分け、どのコミットにも、説明の最後の段落に `" + git.BehaviorTrailer + ": " + unit + "` の行を付ける。すでにあるコミットは作り直さない。ブランチも変えない。"
 }
@@ -255,9 +266,11 @@ func (e *engine) testRules(s session) string {
 	return text.String()
 }
 
-func (e *engine) testChanges() string {
+func (e *engine) testChanges() string { return changeList(e.plan.TestChanges) }
+
+func changeList(changes []spec.FileChange) string {
 	var list strings.Builder
-	for _, change := range e.plan.TestChanges {
+	for _, change := range changes {
 		fmt.Fprintf(&list, "- `%s`: %s\n", change.File, change.Why)
 	}
 	return list.String()

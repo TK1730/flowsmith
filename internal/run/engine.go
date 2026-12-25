@@ -73,7 +73,12 @@ func (e *engine) run(ctx context.Context) error {
 	}
 	e.warnUnlockedModels()
 
-	err := e.loop(ctx)
+	// 前に止まったときに、守る場所の変更がまだ認められていなければ、エージェントを動かす前に聞く。
+	found, err := e.touched(ctx, "")
+	if err == nil {
+		e.record.Resume.Issues = append(e.record.Resume.Issues, found...)
+		err = e.loop(ctx)
+	}
 	if ctx.Err() != nil {
 		err = e.stop("中断しました")
 	}
@@ -284,6 +289,9 @@ func (e *engine) verifyPlan(ctx context.Context, stage *spec.Stage) (*failure, e
 	if err != nil {
 		return nil, err
 	}
+	if err := e.watch(ctx); err != nil {
+		return nil, err
+	}
 	issues, err := e.runChecks(ctx, dir, e.planChecks())
 	if err != nil {
 		return nil, err
@@ -291,6 +299,11 @@ func (e *engine) verifyPlan(ctx context.Context, stage *spec.Stage) (*failure, e
 	if err := e.guard(ctx); err != nil {
 		return nil, err
 	}
+	touched, err := e.touched(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	issues = append(issues, touched...)
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, b := range e.plan.Behaviors {
 		ok := !slices.ContainsFunc(issues, func(i issue) bool { return i.Behavior == b.ID })
@@ -354,6 +367,9 @@ func (e *engine) runSession(ctx context.Context, stage *spec.Stage, a *spec.Agen
 	if err != nil {
 		return nil, err
 	}
+	if err := e.watch(ctx); err != nil {
+		return nil, err
+	}
 	e.progress.update(unit, func(b *behaviorState) { b.Attempts++ })
 	result, err := e.launch(ctx, s, diff)
 	if err != nil {
@@ -373,23 +389,32 @@ func (e *engine) runSession(ctx context.Context, stage *spec.Stage, a *spec.Agen
 		return nil, err
 	}
 	found = append(found, locked...)
+	done := launch{Stage: stage.Name, Agent: a.Name, Behavior: unit, Dir: s.dir, CostUSD: result.CostUSD, Denied: result.Denied}
 	if len(found) == 0 && unit != "" {
 		if found, err = e.runChecks(ctx, s.dir, e.behaviorChecks(unit)); err != nil {
-			// 不安定な検査で止まったときも、かかった費用は記録する。
-			e.record.add(launch{Stage: stage.Name, Agent: a.Name, Behavior: unit, Dir: s.dir, CostUSD: result.CostUSD})
+			e.record.add(done) // 不安定な検査で止まったときも、かかった費用は記録する
 			return nil, err
 		}
 		if err := e.guard(ctx); err != nil {
 			return nil, err
 		}
 	}
-	if len(found) > 0 {
-		return e.fail(s, result.CostUSD, found), nil
+	// 完了条件も AI が書いたテストを動かすので、そのあとで確かめる。
+	touched, err := e.touched(ctx, unit)
+	if err != nil {
+		e.record.add(done)
+		return nil, err
+	}
+	if found = append(found, touched...); len(found) > 0 {
+		done.Issues = found
+		e.record.add(done)
+		return &failure{unit: unit, issues: found}, nil
 	}
 	if err := e.accept(ctx, s); err != nil {
 		return nil, err
 	}
-	e.record.add(launch{Stage: stage.Name, Agent: a.Name, Behavior: unit, Dir: s.dir, Passed: true, CostUSD: result.CostUSD})
+	done.Passed = true
+	e.record.add(done)
 	return nil, nil //nolint:nilnil // 不合格もエラーもない、が合格を表す
 }
 
@@ -458,6 +483,9 @@ func (e *engine) launch(ctx context.Context, s session, diff string) (agent.Resu
 		return result, fmt.Errorf("「%s」を動かせませんでした: %w", s.name(), err)
 	}
 	e.say("  終了: %s（%v、%.2f ドル）", s.name(), time.Since(started).Round(time.Second), result.CostUSD)
+	if len(result.Denied) > 0 {
+		e.say("  注意: 許可がなくて断られた操作が %d 件あります（中身は run.json の denied）", len(result.Denied))
+	}
 	return result, nil
 }
 

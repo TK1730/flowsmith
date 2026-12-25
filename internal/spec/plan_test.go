@@ -12,10 +12,13 @@ func planText(json string) []byte {
 }
 
 func TestParsePlan(t *testing.T) {
-	const valid = `{"title":"t","status":"draft","behaviors":[{"id":"B1","behavior":"b","checks":[{"kind":"unit","run":"r"}]}],"checks":[{"run":"r","why":"w"}],"testChanges":[{"file":"./a_test.go","why":"w"}]}`
+	const valid = `{"title":"t","status":"draft","behaviors":[{"id":"B1","behavior":"b","checks":[{"kind":"unit","run":"r"}]}],"checks":[{"run":"r","why":"w"}],"testChanges":[{"file":"./a_test.go","why":"w"}],"settingChanges":[{"file":".claude/a.md","why":"w"}]}`
 	plan, err := spec.ParsePlan(planText(valid))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !plan.AllowsSettingChange(".claude/a.md") || plan.AllowsSettingChange("a_test.go") {
+		t.Error("AllowsSettingChange が settingChanges のとおりではない")
 	}
 	if !plan.AllowsTestChange("a_test.go") || plan.AllowsTestChange("b_test.go") {
 		t.Error("AllowsTestChange が testChanges のとおりではない")

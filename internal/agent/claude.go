@@ -196,6 +196,10 @@ type ending struct {
 	Errors  []string        `json:"errors"`
 	Cost    float64         `json:"total_cost_usd"`
 	Output  json.RawMessage `json:"structured_output"`
+	Denials []struct {
+		Tool  string          `json:"tool_name"`
+		Input json.RawMessage `json:"tool_input"`
+	} `json:"permission_denials"`
 }
 
 type block struct {
@@ -228,7 +232,10 @@ func readTranscript(r io.Reader) (Result, *ending, error) {
 			case e.Type == "result":
 				last := e.ending
 				end = &last
-				result.CostUSD, result.Text = last.Cost, last.Result
+				result.CostUSD, result.Text, result.Denied = last.Cost, last.Result, nil
+				for _, d := range last.Denials {
+					result.Denied = append(result.Denied, tail(d.Tool+" "+string(d.Input)))
+				}
 			case e.Parent == nil && (e.Type == "assistant" || e.Type == "user"):
 				// サブエージェントが読んだものは、本人の文脈に入らないので数えない。
 				result.readBlocks(e.Msg, calls)

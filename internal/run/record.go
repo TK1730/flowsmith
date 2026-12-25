@@ -28,6 +28,8 @@ type record struct {
 	Resume    resume            `json:"resume"`
 	MustFails map[string]string `json:"mustFails"`          // わざと壊した版を確かめた、最後の出力
 	Unstable  []string          `json:"unstable,omitempty"` // 同じコードで落ちたり通ったりした完了条件のコマンド
+	// Watched は、守る場所のもとの中身。変更を人が認めるか、もとに戻るまで残す。
+	Watched map[string]string `json:"watched,omitempty"`
 }
 
 // launch は、エージェントの起動 1 回の結果。
@@ -38,6 +40,7 @@ type launch struct {
 	Dir      string          `json:"dir"`
 	Passed   bool            `json:"passed"`
 	CostUSD  float64         `json:"costUsd"`
+	Denied   []string        `json:"denied,omitempty"` // 許可がなくて断られた操作
 	Issues   []issue         `json:"issues,omitempty"`
 	Findings []agent.Finding `json:"findings,omitempty"`
 }
