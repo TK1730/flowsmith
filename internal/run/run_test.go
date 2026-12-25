@@ -533,11 +533,14 @@ func TestPersonEditsApprovedPlan(t *testing.T) {
 	}
 	w.stopped(w.run("依頼"), "上限")
 	w.write(w.work(), ".flowsmith/plans/p.md", planWith(strings.Replace(planJSON, "test -f two", "test -f one", 1)))
-	stop, w.launch, w.answers = false, nil, []string{""}
+	stop, w.launch, w.answers = false, nil, []string{"", ""} // 計画の承認と、B2 がもう合格していることの確認
 	w.ok(w.run(""))
 	w.launched(build2, review) // 中身が変わっていない B1 は、やり直さない
 	if !strings.Contains(w.asked[1], "承認したあとに変わっています") {
 		t.Errorf("質問 = %q", w.asked[1])
+	}
+	if q := w.asked[2]; !strings.Contains(q, "- B2") || strings.Contains(q, "- B1") {
+		t.Errorf("実装ずみの B1 を除いて聞いていない: %q", q)
 	}
 }
 
@@ -628,4 +631,125 @@ func TestInterruptThenResume(t *testing.T) {
 	w.launch = nil
 	w.ok(w.run(""))
 	w.launched(build2, review)
+}
+
+// 何も作らなくても合格になる振る舞いと、もとから落ちている完了条件は、始める前に人に見せる。
+func TestPrecheck(t *testing.T) {
+	loose := strings.Replace(planJSON, "test -f two", "echo no tests to run", 1)
+	w := newWorld(t, map[string]string{"broken": "x\n"})
+	w.answers = []string{"", "B2 のコマンドを直して", "", ""}
+	w.act = func(w *world, name string, n int, dir string) agent.Result {
+		result := good(w, name, n, dir)
+		switch {
+		case name == planning && n == 1:
+			w.write(dir, ".flowsmith/plans/p.md", planWith(loose))
+		case name == build1:
+			w.git(dir, "rm", "-q", "broken")
+		}
+		return result
+	}
+	w.ok(w.run("依頼"))
+	w.launched(planning, planning, build1, build2, review)
+	w.contains(planning, 2, "人が差し戻した: B2 のコマンドを直して")
+	if len(w.asked) != 4 {
+		t.Fatalf("質問 = %q", w.asked)
+	}
+	first, second := w.asked[1], w.asked[3]
+	if !strings.Contains(first, "- B2: ふたつめ") || !strings.Contains(first, "no tests to run") || strings.Contains(first, "- B1") {
+		t.Errorf("合格している振る舞いの質問 = %q", first)
+	}
+	if !strings.Contains(second, "$ test ! -f broken（") || strings.Contains(second, "- B2") {
+		t.Errorf("落ちている完了条件の質問 = %q", second)
+	}
+}
+
+// 人が承認していない計画のコマンドは動かさない。
+func TestPrecheckWaitsForApproval(t *testing.T) {
+	w := newWorld(t, nil)
+	w.answers = nil
+	w.act = func(w *world, name string, n int, dir string) agent.Result {
+		result := good(w, name, n, dir)
+		w.write(dir, ".flowsmith/plans/p.md", planWith(strings.Replace(planJSON, "test -f one", "touch ran", 1)))
+		return result
+	}
+	w.stopped(w.run("依頼"), "承認を待っています")
+	if _, err := os.Stat(filepath.Join(w.work(), "ran")); err == nil {
+		t.Error("承認の前にコマンドを動かした")
+	}
+}
+
+func TestPrecheckOfCommittedPlan(t *testing.T) {
+	loose := strings.Replace(planJSON, "test -f two", "true", 1)
+	w := newWorld(t, map[string]string{
+		".flowsmith/flows/f.md": "# t\n## 直す\nworker: builder\nverify: plan\n",
+		".flowsmith/plans/p.md": string(spec.ApprovePlan([]byte(planWith(loose)))),
+	})
+	w.act = func(w *world, _ string, _ int, dir string) agent.Result {
+		w.write(dir, "one", "1\n")
+		return agent.Result{}
+	}
+	w.answers = nil
+	w.stopped(w.run(""), "人が見る必要があります")
+	w.launched()
+	w.answers = []string{"やめる"}
+	w.stopped(w.run(""), "始めないことになりました: やめる")
+	w.launched()
+	w.answers = []string{""}
+	w.ok(w.run(""))
+	w.launched("直す")
+	w.ok(w.run("")) // 認めたあとは、もう聞かない
+	if len(w.asked) != 3 {
+		t.Errorf("質問 = %q", w.asked)
+	}
+}
+
+func TestUnstableCheck(t *testing.T) {
+	// two ができたあと、3 回に 1 回だけ落ちる。実装の前は、いつも落ちる。
+	const flaky = `test -f two && n=$(cat .git-count 2>/dev/null || echo 0) && echo $((n+1)) > .git-count && test $((n%3)) -ne 0`
+	quoted, err := json.Marshal(flaky)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := planWith(strings.Replace(planJSON, `"test -f two"`, string(quoted), 1))
+	start := func(t *testing.T, answers ...string) *world {
+		w := newWorld(t, map[string]string{".gitignore": ".git-count\n.flowsmith/worktrees/\n.flowsmith/runs/\n"})
+		w.answers = append([]string{""}, answers...)
+		w.act = func(w *world, name string, n int, dir string) agent.Result {
+			result := good(w, name, n, dir)
+			if name == planning {
+				w.write(dir, ".flowsmith/plans/p.md", plan)
+			}
+			return result
+		}
+		return w
+	}
+	t.Run("認める", func(t *testing.T) {
+		w := start(t, "")
+		w.ok(w.run("依頼"))
+		w.launched(planning, build1, build2, review)
+		if len(w.asked) != 2 || !strings.Contains(w.asked[1], "不安定") {
+			t.Errorf("質問 = %q", w.asked)
+		}
+		files, _ := filepath.Glob(filepath.Join(w.root, ".flowsmith", "runs", "*", "run.json"))
+		if len(files) != 1 {
+			t.Fatalf("実行の記録 = %q", files)
+		}
+		if text, err := os.ReadFile(files[0]); err != nil || !strings.Contains(string(text), `"unstable"`) {
+			t.Errorf("不安定の記録がない: %v\n%s", err, text)
+		}
+	})
+	t.Run("差し戻す", func(t *testing.T) {
+		w := start(t, "待ち合わせを直して", "") // 直したあとにもう一度不安定になり、今度は認める
+		w.ok(w.run("依頼"))
+		w.launched(planning, build1, build2, build2, review)
+		w.contains(build2, 2, "人の答え: 待ち合わせを直して")
+	})
+	t.Run("答える人がいない", func(t *testing.T) {
+		w := start(t)
+		w.stopped(w.run("依頼"), "検査の結果が不安定です")
+		w.launched(planning, build1, build2)
+		if w.progress().Behaviors["B2"].Passed {
+			t.Error("不安定な検査を合格にした")
+		}
+	})
 }

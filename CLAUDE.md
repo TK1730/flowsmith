@@ -26,3 +26,12 @@
 - Go やリンターは mise で入れる。バージョンは `mise.toml` だけに書く（手順は `README.md` の「開発」）
 - コードを変えたら `mise run fmt` で整形し、`mise run check` が通ることを確かめる。CI も同じものを実行する
 - リンターの指摘は直す。`//nolint` を使うときは、対象のリンター名と理由を書く
+
+## スキル
+
+`.claude/skills/` に Matt Pocock skills と pstack が入っている（一覧と更新の仕方: `docs/skills.md`）。スキルの指示と次の決まりがぶつかったら、こちらを優先する。
+
+- PR のマージと自動マージの設定は、ユーザーの了承なしにしない（pstack の `shipping`、`autopilot-full` など）
+- 決めたことは `docs/decisions.md` に書く。`docs/adr/` は作らない
+- PR の説明の形は、このリポジトリの決まりに従う。`pr` と pstack の `opening-a-pr` は、中身の考え方だけを使う
+- pstack の文書にある `/pstack:<名前>` と `pstack:<エージェント>` は、`pstack:` を外して読む。サブエージェントを立てるときは `model` を必ず渡す

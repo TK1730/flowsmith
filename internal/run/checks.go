@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -62,22 +63,8 @@ func (e *engine) planChecks() []todo {
 // runChecks は、完了条件を順に全部動かし、落ちたものを返す。出力は dir に残す。
 func (e *engine) runChecks(ctx context.Context, dir string, list []todo) ([]issue, error) {
 	var issues []issue
-	var log strings.Builder
-	results := map[string]proc.Result{} // 同じコマンドは 1 回だけ動かす
-	run := func(command string) (proc.Result, error) {
-		if result, ok := results[command]; ok {
-			return result, nil
-		}
-		e.say("  確かめる: %s", command)
-		result, err := proc.Shell(ctx, e.work.Dir, command, commandTimeout)
-		if err != nil {
-			return result, fmt.Errorf("コマンドを動かせません（%s）: %w", command, err)
-		}
-		results[command] = result
-		fmt.Fprintf(&log, "$ %s\n%s\n[%s]\n\n", command, result.Output, exitText(result))
-		return result, nil
-	}
-	defer func() { _ = os.WriteFile(filepath.Join(dir, "checks.txt"), []byte(log.String()), 0o600) }()
+	c := newChecker(e)
+	defer c.save(dir)
 
 	for _, t := range list {
 		what := "計画の完了条件"
@@ -88,10 +75,12 @@ func (e *engine) runChecks(ctx context.Context, dir string, list []todo) ([]issu
 			issues = append(issues, issue{Behavior: t.blame, Text: fmt.Sprintf(
 				"%s を満たしていない: %s\n\n$ %s\n%s", what, reason, command, evidence(result.Output))})
 		}
-		result, err := run(t.Run)
+		result, refused, err := c.settle(ctx, t.Run)
 		switch {
 		case err != nil:
 			return nil, err
+		case refused != "":
+			add(t.Run, "結果が不安定（同じコードで落ちたり通ったりする）。人の答え: "+refused, result)
 		case !result.OK():
 			add(t.Run, "コマンドが失敗した（"+exitText(result)+"）", result)
 		case t.Kind == spec.KindProof:
@@ -102,7 +91,7 @@ func (e *engine) runChecks(ctx context.Context, dir string, list []todo) ([]issu
 		if !t.mustFail || t.MustFail == "" {
 			continue
 		}
-		result, err = run(t.MustFail)
+		result, err = c.run(ctx, t.MustFail)
 		if err != nil {
 			return nil, err
 		}
@@ -112,6 +101,88 @@ func (e *engine) runChecks(ctx context.Context, dir string, list []todo) ([]issu
 		e.record.MustFails[t.MustFail] = evidence(result.Output)
 	}
 	return issues, nil
+}
+
+// checker は、完了条件のコマンドを動かし、出力をためる。同じコマンドは 1 回だけ動かす。
+type checker struct {
+	e       *engine
+	log     strings.Builder
+	results map[string]proc.Result
+	refused map[string]string // 不安定なので人が差し戻したコマンドと、その言葉
+}
+
+func newChecker(e *engine) *checker {
+	return &checker{e: e, results: map[string]proc.Result{}, refused: map[string]string{}}
+}
+
+func (c *checker) save(dir string) {
+	_ = os.WriteFile(filepath.Join(dir, "checks.txt"), []byte(c.log.String()), 0o600)
+}
+
+func (c *checker) run(ctx context.Context, command string) (proc.Result, error) {
+	if result, ok := c.results[command]; ok {
+		return result, nil
+	}
+	c.e.say("  確かめる: %s", command)
+	return c.again(ctx, command)
+}
+
+func (c *checker) again(ctx context.Context, command string) (proc.Result, error) {
+	result, err := proc.Shell(ctx, c.e.work.Dir, command, commandTimeout)
+	if err != nil {
+		return result, fmt.Errorf("コマンドを動かせません（%s）: %w", command, err)
+	}
+	c.results[command] = result
+	fmt.Fprintf(&c.log, "$ %s\n%s\n[%s]\n\n", command, result.Output, exitText(result))
+	return result, nil
+}
+
+// retry は、落ちたコマンドを同じコードで 1 回だけ動かし直す。
+// 結果が変わったら不安定と記録し、unstable を true にして、落ちたときの結果を first に返す。
+func (c *checker) retry(ctx context.Context, command string) (first proc.Result, unstable bool, err error) {
+	_, known := c.results[command]
+	if first, err = c.run(ctx, command); err != nil || known || first.OK() || first.TimedOut {
+		return first, false, err
+	}
+	c.e.say("  落ちたので、同じコードでもう一度確かめる: %s", command)
+	second, err := c.again(ctx, command)
+	if err != nil || !second.OK() {
+		return second, false, err
+	}
+	if r := c.e.record; r != nil && !slices.Contains(r.Unstable, command) {
+		r.Unstable = append(r.Unstable, command)
+	}
+	return first, true, nil
+}
+
+// settle は、コマンドの結果を決める。不安定なら、合格にも不合格にも決めずに人に聞く。
+// 人が差し戻したら、その言葉を refused に返す。
+func (c *checker) settle(ctx context.Context, command string) (result proc.Result, refused string, err error) {
+	if words, ok := c.refused[command]; ok {
+		return c.results[command], words, nil
+	}
+	first, unstable, err := c.retry(ctx, command)
+	if err != nil || !unstable {
+		return first, "", err
+	}
+	if c.e.trusted[command] {
+		c.e.say("  不安定だが、人が認めたものなので合格にする: %s", command)
+		return c.results[command], "", nil
+	}
+	words, err := c.e.approver.Approve(ctx, fmt.Sprintf("検査の結果が不安定です。同じコードで、1 回目は落ち、2 回目は通りました。\n\n$ %s\n%s\n\n"+
+		"合格として進めますか。進めると、この実行の間は、この検査が動かし直しで通れば合格にします", command, evidence(first.Output)))
+	if errors.Is(err, ErrNoAnswer) {
+		return first, "", c.e.stop("検査の結果が不安定です（同じコードで落ちたり通ったりする）: %s", command)
+	}
+	if err != nil {
+		return first, "", err
+	}
+	if words != "" {
+		c.results[command], c.refused[command] = first, words
+		return first, words, nil
+	}
+	c.e.trusted[command] = true
+	return c.results[command], "", nil
 }
 
 func exitText(result proc.Result) string {

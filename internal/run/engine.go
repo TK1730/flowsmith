@@ -37,7 +37,8 @@ type engine struct {
 	progress progress
 	saved    []byte // 最後にコミットした進み具合
 	record   *record
-	retries  map[string]int // 段階か振る舞いごとの、続けて不合格になった回数
+	retries  map[string]int  // 段階か振る舞いごとの、続けて不合格になった回数
+	trusted  map[string]bool // 不安定でも、動かし直しで通れば合格にすると人が決めたコマンド
 }
 
 // failure は、段階の不合格。
@@ -206,6 +207,18 @@ func (e *engine) runStage(ctx context.Context, stage *spec.Stage) (*failure, err
 		if e.progress.Approval == nil && slices.ContainsFunc(stage.Agents, needsPlan) {
 			return nil, e.stop("「%s」には承認された計画が要ります。前の段階に approval を書くか、status が approved の計画（%s）をコミットしてから始めてください", stage.Name, e.planFile)
 		}
+		if a := e.progress.Approval; a != nil && !a.Checked && slices.ContainsFunc(stage.Agents, needsPlan) {
+			comment, err := e.precheck(ctx, stage.Name, e.plan)
+			switch {
+			case errors.Is(err, ErrNoAnswer):
+				return nil, e.stop("実装の前に完了条件を動かした結果を、人が見る必要があります。答えられる所で、もう一度動かしてください")
+			case err != nil:
+				return nil, err
+			case comment != "":
+				return nil, e.stop("始めないことになりました: %s", comment)
+			}
+			a.Checked = true
+		}
 		if fail, err := e.runAgents(ctx, stage); fail != nil || err != nil {
 			return fail, err
 		}
@@ -362,6 +375,8 @@ func (e *engine) runSession(ctx context.Context, stage *spec.Stage, a *spec.Agen
 	found = append(found, locked...)
 	if len(found) == 0 && unit != "" {
 		if found, err = e.runChecks(ctx, s.dir, e.behaviorChecks(unit)); err != nil {
+			// 不安定な検査で止まったときも、かかった費用は記録する。
+			e.record.add(launch{Stage: stage.Name, Agent: a.Name, Behavior: unit, Dir: s.dir, CostUSD: result.CostUSD})
 			return nil, err
 		}
 		if err := e.guard(ctx); err != nil {
@@ -674,6 +689,9 @@ func (e *engine) approve(ctx context.Context, stage *spec.Stage) (*failure, erro
 	}
 
 	comment, err := e.approver.Approve(ctx, question)
+	if err == nil && comment == "" && text != nil && e.planNeeded() {
+		comment, err = e.precheck(ctx, stage.Name, plan)
+	}
 	if errors.Is(err, ErrNoAnswer) {
 		e.progress.Stages.set(stage.Name, waiting)
 		return nil, e.stop("「%s」の承認を待っています", stage.Name)
@@ -707,6 +725,7 @@ func (e *engine) approvePlan(ctx context.Context, plan spec.Plan, text []byte, s
 	if err := e.pin(plan, text, stage); err != nil {
 		return err
 	}
+	e.progress.Approval.Checked = true
 	if e.record != nil {
 		e.record.Hashes[e.planFile] = e.progress.Approval.Hash
 	}

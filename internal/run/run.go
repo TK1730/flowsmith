@@ -76,7 +76,7 @@ func Run(ctx context.Context, opts Options) error {
 		root: opts.Root, config: config, flow: flow,
 		planFile: config.PlanFile(opts.Plan), progressFile: config.ProgressFile(opts.Plan),
 		agent: opts.Agent, approver: opts.Approver, out: opts.Out,
-		workers: map[string]spec.Worker{}, retries: map[string]int{},
+		workers: map[string]spec.Worker{}, retries: map[string]int{}, trusted: map[string]bool{},
 	}
 	if err := e.loadWorkers(); err != nil {
 		return err
@@ -233,6 +233,9 @@ func (e *engine) reloadPlan(ctx context.Context) error {
 		return nil
 	}
 	comment, err := e.approver.Approve(ctx, planSummary(plan, e.planPath())+"\n計画が、承認したあとに変わっています。今の中身を承認しますか")
+	if err == nil && comment == "" {
+		comment, err = e.precheck(ctx, "", plan)
+	}
 	if err != nil {
 		return err
 	}

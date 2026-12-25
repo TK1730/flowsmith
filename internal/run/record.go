@@ -26,7 +26,8 @@ type record struct {
 	Launches  []launch          `json:"launches"`
 	CostUSD   float64           `json:"costUsd"`
 	Resume    resume            `json:"resume"`
-	MustFails map[string]string `json:"mustFails"` // わざと壊した版を確かめた、最後の出力
+	MustFails map[string]string `json:"mustFails"`          // わざと壊した版を確かめた、最後の出力
+	Unstable  []string          `json:"unstable,omitempty"` // 同じコードで落ちたり通ったりした完了条件のコマンド
 }
 
 // launch は、エージェントの起動 1 回の結果。
