@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -72,6 +73,7 @@ func (e *engine) run(ctx context.Context) error {
 		e.say("注意: 設定ファイルに testFiles がないので、もとからあるテストは固定しません")
 	}
 	e.warnUnlockedModels()
+	e.warnNoBudget()
 
 	// 前に止まったときに、守る場所の変更がまだ認められていなければ、エージェントを動かす前に聞く。
 	found, err := e.touched(ctx, "")
@@ -88,6 +90,36 @@ func (e *engine) run(ctx context.Context) error {
 	}
 	e.say("費用の合計: %.2f ドル", e.record.CostUSD)
 	return err
+}
+
+func (e *engine) warnNoBudget() {
+	if e.config.BudgetUSD > 0 {
+		return
+	}
+	free := slices.Sorted(maps.Keys(e.workers))
+	free = slices.DeleteFunc(free, func(name string) bool { return e.workers[name].BudgetUSD > 0 })
+	if len(free) > 0 {
+		e.say("注意: 費用の上限がありません（役: %s）。設定ファイルの budgetUsd に、1 回の run 全体の上限を書けます", strings.Join(free, "、"))
+	}
+}
+
+// budgeted は、役の上限を、run 全体の残りの金額までに抑えて返す。残りがなければ止める。
+// 同時に動かす役どうしでは、残りを等分する。
+func (e *engine) budgeted(s session) (spec.Worker, error) {
+	worker := s.worker
+	total := e.config.BudgetUSD
+	if total <= 0 {
+		return worker, nil
+	}
+	left := total - e.record.spent()
+	if left <= 0 {
+		return worker, e.stop("費用が、run 全体の上限（%g ドル）に達しました。続きから動かすと、また %g ドルまで使います", total, total)
+	}
+	left /= float64(max(1, s.together))
+	if worker.BudgetUSD <= 0 || worker.BudgetUSD > left {
+		worker.BudgetUSD = left
+	}
+	return worker, nil
 }
 
 func (e *engine) warnUnlockedModels() {
@@ -468,6 +500,10 @@ func (e *engine) diff(ctx context.Context, s session) (string, error) {
 }
 
 func (e *engine) launch(ctx context.Context, s session, diff string) (agent.Result, error) {
+	worker, err := e.budgeted(s)
+	if err != nil {
+		return agent.Result{}, err
+	}
 	prompt, err := e.prompt(s, diff)
 	if err != nil {
 		return agent.Result{}, err
@@ -477,7 +513,7 @@ func (e *engine) launch(ctx context.Context, s session, diff string) (agent.Resu
 	}
 	e.say("  起動: %s（%s）", s.name(), s.agent.Worker.Name)
 	started := time.Now()
-	result, err := e.agent.Run(ctx, agent.Request{Worker: s.worker, Prompt: prompt, Dir: e.work.Dir, RecordDir: s.dir})
+	result, err := e.agent.Run(ctx, agent.Request{Worker: worker, Prompt: prompt, Dir: e.work.Dir, RecordDir: s.dir})
 	if err != nil {
 		return result, fmt.Errorf("「%s」を動かせませんでした: %w", s.name(), err)
 	}
@@ -591,7 +627,7 @@ func (e *engine) runReviews(ctx context.Context, stage *spec.Stage, agents []*sp
 	}
 	sessions := make([]session, len(agents))
 	for i, a := range agents {
-		s := session{stage: stage, agent: a, worker: e.workers[a.Worker.Name]}
+		s := session{stage: stage, agent: a, worker: e.workers[a.Worker.Name], together: len(agents)}
 		if s.dir, err = e.sessionDir(s, group); err != nil {
 			return nil, err
 		}

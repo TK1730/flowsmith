@@ -11,7 +11,7 @@ import (
 
 const defaultConfigFile = ".flowsmith/config.yaml"
 
-// Config は、設定ファイルで決める置き場所と、テストのファイルのパターン。
+// Config は、設定ファイルで決める置き場所と、テストのファイルのパターンと、費用の上限。
 type Config struct {
 	Flows     string
 	Workers   string
@@ -19,6 +19,7 @@ type Config struct {
 	Progress  string
 	Runs      string
 	TestFiles []string // 固定の対象になるテスト。空なら固定しない
+	BudgetUSD float64  // 1 回の run 全体で使ってよい金額。0 なら上限なし
 }
 
 // LoadConfig は設定ファイルを読む。file が空なら既定の場所を読み、なければ既定の値を返す。
@@ -87,6 +88,7 @@ func LoadConfig(root, file string) (Config, []Problem, error) {
 				"runs":     pathInto(&config.Runs),
 			})
 		},
+		"budgetUsd": func(key string, value *yaml.Node) { config.BudgetUSD = readPositive(key, value, r) },
 		"testFiles": func(key string, value *yaml.Node) {
 			config.TestFiles = readStringList(key, value, r)
 			if value.Kind == yaml.SequenceNode && len(value.Content) == 0 {

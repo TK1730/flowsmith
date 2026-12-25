@@ -115,6 +115,12 @@ func (r *record) add(l launch) {
 	r.CostUSD += l.CostUSD
 }
 
+func (r *record) spent() float64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.CostUSD
+}
+
 // fileName は、見出しの文字を、どの OS でもファイル名に使える形にする。
 func fileName(name string) string {
 	name = strings.Map(func(c rune) rune {

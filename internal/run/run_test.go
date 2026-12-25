@@ -74,6 +74,7 @@ type world struct {
 	act     func(w *world, name string, n int, dir string) agent.Result // n は同じ名前の何回目か
 	answers []string                                                    // 承認の答え。空文字なら承認。なくなれば答えない
 	asked   []string
+	budgets []float64 // 起動ごとに渡された費用の上限
 	out     strings.Builder
 }
 
@@ -144,6 +145,7 @@ func (w *world) Run(_ context.Context, r agent.Request) (agent.Result, error) {
 	w.mu.Lock()
 	w.prompts[name] = append(w.prompts[name], r.Prompt)
 	w.launch = append(w.launch, name)
+	w.budgets = append(w.budgets, r.Worker.BudgetUSD)
 	n := len(w.prompts[name])
 	w.mu.Unlock()
 	return w.act(w, name, n, r.Dir), nil
@@ -837,6 +839,59 @@ func TestProtectedPlaces(t *testing.T) {
 			t.Errorf("質問 = %q", w.asked)
 		}
 	})
+}
+
+func TestBudget(t *testing.T) {
+	w := newWorld(t, map[string]string{
+		".flowsmith/config.yaml":               "budgetUsd: 5\n",
+		".flowsmith/workers/builder/worker.md": strings.Replace(worker("IMPLEMENT"), "workerRole", "budgetUsd: 3\nworkerRole", 1),
+	})
+	w.act = func(w *world, name string, n int, dir string) agent.Result {
+		result := good(w, name, n, dir)
+		result.CostUSD = 1.5
+		if name == build2 {
+			result.CostUSD = 2.5 // 1 回の起動の途中では止まらないので、少し超えることがある
+		}
+		return result
+	}
+	w.stopped(w.run("依頼"), "run 全体の上限（5 ドル）に達しました")
+	w.launched(planning, build1, build2)
+	if want := []float64{5, 3, 2}; !slices.Equal(w.budgets, want) {
+		t.Errorf("渡した上限 = %v, want %v", w.budgets, want)
+	}
+	if !w.progress().Behaviors["B2"].Passed {
+		t.Error("止まる前に合格した B2 が残っていない")
+	}
+	w.ok(w.run("")) // 続きから動かすと、また上限まで使える
+	w.launched(planning, build1, build2, review)
+	if strings.Contains(w.out.String(), "費用の上限がありません") {
+		t.Error("上限があるのに、ないと知らせた")
+	}
+}
+
+func TestBudgetIsSharedByParallelReviews(t *testing.T) {
+	w := newWorld(t, map[string]string{".flowsmith/config.yaml": "budgetUsd: 6\n"})
+	w.act = func(w *world, name string, n int, dir string) agent.Result {
+		if name == build2 {
+			w.write(dir, "ui/a", "x\n") // 見た目のレビューも動くようになる
+		}
+		return good(w, name, n, dir)
+	}
+	w.ok(w.run("依頼"))
+	if want := []float64{6, 6, 6, 3, 3}; !slices.Equal(w.budgets, want) {
+		t.Errorf("渡した上限 = %v, want %v", w.budgets, want)
+	}
+}
+
+func TestNoBudgetNotice(t *testing.T) {
+	w := newWorld(t, map[string]string{
+		".flowsmith/workers/builder/worker.md": strings.Replace(worker("IMPLEMENT"), "workerRole", "budgetUsd: 3\nworkerRole", 1),
+	})
+	w.act = good
+	w.ok(w.run("依頼"))
+	if !strings.Contains(w.out.String(), "費用の上限がありません（役: planner、reviewer）") {
+		t.Errorf("上限のない役を知らせていない: %s", w.out.String())
+	}
 }
 
 func TestPrecheckRunsSetup(t *testing.T) {

@@ -47,6 +47,7 @@ paths:
   plans: docs/plans
   progress: .flowsmith/progress
   runs: .flowsmith/runs
+budgetUsd: 20
 testFiles:
   - "**/*.test.ts"
   - "**/*_test.go"
@@ -62,6 +63,7 @@ testFiles:
 | `paths.plans` | 計画を書き出す場所 | `.flowsmith/plans` |
 | `paths.progress` | 進み具合を書き出す場所 | `.flowsmith/progress` |
 | `paths.runs` | 実行の記録を書き出す場所 | `.flowsmith/runs` |
+| `budgetUsd` | 1 回の `flowsmith run` 全体で使ってよい金額（ドル）の上限。下の「費用の上限」にある | なし（役の `budgetUsd` もない役があれば、`run` が始めるときに知らせる） |
 | `testFiles` | テストのファイルのパターン（`**`、`*`、`?`、`[]`、`{}` が使える。`whenChanged` と `inputs` も同じ）。下の「テストを弱めさせない」で固定する対象になる | なし（固定しない。`run` が始めるときに、固定しないことを知らせる） |
 
 `paths.plans` と `paths.progress` は、作業のブランチにコミットするので、リポジトリの中の場所にする。
@@ -233,6 +235,14 @@ flowsmith は、段階が終わるたびに次を確かめる。1 つでも満�
 - `testChanges` で直したテストも、書いた理由の範囲に収まっているかを見させる。
 
 レビュー役の見落としは残る。また、`testFiles` に当たらないファイル（`package.json` のテスト用のコマンドなど）の変更は機械では止まらず、レビュー役だけが見る。
+
+### 費用の上限
+
+設定ファイルに `budgetUsd` があれば、エージェントを起動する前に、その `flowsmith run` で使った金額を確かめる。
+
+- 上限に達していたら、次のエージェントは起動せずに止まる。合格した分の進み具合は残るので、`flowsmith run` で続きから動かせる。動かし直すと、金額は 0 から数え直す。
+- 残っていたら、役の `budgetUsd` と残りの金額の小さい方を、その起動の上限として渡す。レビュー役を同時に動かすときは、残りを人数で等分する。
+- 金額は Claude Code が報告した値を足す。Claude Code は動いている途中の切りのよい所で止まるので、上限を少し超えることがある。時間切れなどで金額が返らなかった起動は、数えられない。
 
 ### 触ってはいけない場所を守る
 
@@ -643,7 +653,6 @@ MCP サーバーは、役の定義の `mcpServers` に書いたものだけを�
 - コードだけが変わり、モデルや証明が古いまま通り続けるのを、どう見つけるか（pstack の `/maintain-formal-verification-skill` は、対象のファイルと、最後に合わせたコミットを記録する）
 - TLA+ や Lean の道具が入っていないときに、`run` を始める前に気づけるようにするか
 - 同じ指摘がくり返されたら、回数の上限を待たずに止めるか（`docs/research.md` の Orbi の記事）
-- やり直しを含めた、1 回の実行全体の予算
 - 1 回のセッションの大きさの上限（トークン数）を、役の定義に書けるようにするか
 - 手順書や役の定義を、ほかのリポジトリから版を固定して参照できるようにするか（OFS の Factory Components、worker の `extends` と `params`）
 - 触ってはいけないファイルを、リポジトリごとに足せるようにするか（`.harness` の `protected` と `frozen`）。今は決まった場所だけを守る
