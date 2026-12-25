@@ -8,14 +8,19 @@
 
 ## 使い方
 
-今あるのは、手順書と役の定義に不備がないかを確かめる `check` だけ。
-
 ```sh
 go run ./cmd/flowsmith check          # すべての手順書と役の定義
 go run ./cmd/flowsmith check feature  # .flowsmith/flows/feature.md と、そこから呼ぶ役の定義
 ```
 
 確かめる中身は [docs/format.md](docs/format.md) の「check が確かめること」にある。
+
+```sh
+go run ./cmd/flowsmith run feature --plan login-reset "ログイン画面にパスワードの再設定を足す"
+go run ./cmd/flowsmith run feature --plan login-reset  # 止まったものを、続きから動かす
+```
+
+`run` は、手順書のとおりにエージェントを動かし、合否を決める。要るのは、Git と、サインインした [Claude Code](https://code.claude.com/docs/)（2.1.259 以降）。作業は `.flowsmith/worktrees/` の中の別のブランチで行い、もとの作業ツリーは変えない。くわしい動きは [docs/format.md](docs/format.md) の「run の動き」にある。
 
 ## 開発
 

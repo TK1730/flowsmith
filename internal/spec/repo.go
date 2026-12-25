@@ -2,12 +2,16 @@ package spec
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/bmatcuk/doublestar/v4"
 )
 
 // FindRoot は、dir から上へたどって、Git リポジトリのルートを探す。
@@ -30,8 +34,8 @@ func FindRoot(dir string) (string, error) {
 	}
 }
 
-// resolve は、ルートからのパスを実際のパスにする。絶対パスはそのまま使う。
-func resolve(root, name string) string {
+// Resolve は、ルートからのパスを実際のパスにする。絶対パスはそのまま使う。
+func Resolve(root, name string) string {
 	name = filepath.FromSlash(name)
 	if filepath.IsAbs(name) {
 		return name
@@ -70,7 +74,7 @@ func names(dir, pattern string) ([]string, error) {
 
 // FlowNames は、手順書の名前の一覧を返す。
 func FlowNames(root string, config Config) ([]string, error) {
-	files, err := names(resolve(root, config.Flows), "*.md")
+	files, err := names(Resolve(root, config.Flows), "*.md")
 	for i, file := range files {
 		files[i] = strings.TrimSuffix(file, ".md")
 	}
@@ -79,7 +83,7 @@ func FlowNames(root string, config Config) ([]string, error) {
 
 // WorkerNames は、役の定義の名前の一覧を返す。
 func WorkerNames(root string, config Config) ([]string, error) {
-	files, err := names(resolve(root, config.Workers), "*/worker.md")
+	files, err := names(Resolve(root, config.Workers), "*/worker.md")
 	for i, file := range files {
 		files[i] = path.Dir(file)
 	}
@@ -90,4 +94,31 @@ func WorkerNames(root string, config Config) ([]string, error) {
 func RuleExists(root, name string) bool {
 	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(name)))
 	return err == nil && !info.IsDir()
+}
+
+// ReadRule は、ルールのファイルの中身を返す。
+func ReadRule(root, name string) (string, error) {
+	r := &reporter{file: name}
+	text, ok, err := readText(Resolve(root, name), r)
+	if err == nil && !ok {
+		err = errors.New(r.problems[0].String())
+	}
+	return text, err
+}
+
+// validPattern は、ファイルのパターン（**、*、?、[]、{} が使える）として読めるかを返す。
+func validPattern(pattern string) bool {
+	return doublestar.ValidatePattern(pattern)
+}
+
+// MatchAny は、ルートからのパス name が、パターンのどれかに当たるかを返す。
+func MatchAny(patterns []string, name string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool {
+		return doublestar.MatchUnvalidated(strings.TrimPrefix(pattern, "./"), name)
+	})
+}
+
+// Glob は、root の中でパターンに当たるファイルを、ルートからのパスで返す。
+func Glob(root, pattern string) ([]string, error) {
+	return doublestar.Glob(os.DirFS(root), strings.TrimPrefix(pattern, "./"), doublestar.WithFilesOnly())
 }

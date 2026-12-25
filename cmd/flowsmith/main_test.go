@@ -11,7 +11,7 @@ import (
 
 func TestRunVersion(t *testing.T) {
 	var stdout bytes.Buffer
-	if err := run([]string{"--version"}, &stdout, io.Discard); err != nil {
+	if err := run(t.Context(), []string{"--version"}, strings.NewReader(""), &stdout, io.Discard); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 	if got := stdout.String(); !strings.HasPrefix(got, "flowsmith ") {
@@ -20,7 +20,7 @@ func TestRunVersion(t *testing.T) {
 }
 
 func TestRunUnknownCommand(t *testing.T) {
-	err := run([]string{"nope"}, io.Discard, io.Discard)
+	err := run(t.Context(), []string{"nope"}, strings.NewReader(""), io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("run() error = %v, want an error naming the command", err)
 	}
@@ -46,7 +46,7 @@ func TestRunCheck(t *testing.T) {
 	t.Chdir(filepath.Join(root, "sub")) // ルートは上へたどって見つける
 
 	var stdout bytes.Buffer
-	if err := run([]string{"check", "good"}, &stdout, io.Discard); err != nil {
+	if err := run(t.Context(), []string{"check", "good"}, strings.NewReader(""), &stdout, io.Discard); err != nil {
 		t.Errorf("check good: error = %v", err)
 	}
 	if !strings.Contains(stdout.String(), "不備はありません") {
@@ -54,7 +54,7 @@ func TestRunCheck(t *testing.T) {
 	}
 
 	stdout.Reset()
-	if err := run([]string{"check"}, &stdout, io.Discard); err == nil {
+	if err := run(t.Context(), []string{"check"}, strings.NewReader(""), &stdout, io.Discard); err == nil {
 		t.Error("check: error = nil, want an error")
 	}
 	if got := stdout.String(); !strings.HasPrefix(got, ".flowsmith/flows/bad.md:3: ") {
