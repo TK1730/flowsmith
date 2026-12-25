@@ -10,17 +10,9 @@
   ],
   timezone: "Asia/Tokyo",
   schedule: ["* 0-8 * * 1"], // 月曜の朝 9 時まで
-  customManagers: [
-    {
-      // CI で使う mise 自体のバージョン。標準では見てくれない。
-      customType: "regex",
-      managerFilePatterns: ["/^\\.github/workflows/.+\\.ya?ml$/"],
-      matchStrings: [
-        "uses: jdx/mise-action@.*\\s+with:\\s+version: (?<currentValue>\\S+)",
-      ],
-      depNameTemplate: "jdx/mise",
-      datasourceTemplate: "github-releases",
-      extractVersionTemplate: "^v(?<version>\\d.+)$",
-    },
-  ],
+  // ほかの人のスキルは版を固定して置くので、中の package.json などは更新させない。
+  ignorePaths: [".claude/**"],
+  // Renovate にはマージさせない。ほかの PR と同じように、審査役のエージェントが見る（docs/pull-requests.md）。
+  automerge: false,
+  minimumReleaseAge: "3 days", // 出たばかりの版の不具合や乗っ取りを避ける
 }

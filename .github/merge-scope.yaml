@@ -1,0 +1,17 @@
+# 審査役のエージェントに、マージまで任せるファイル。決まりは docs/pull-requests.md の「審査と自動マージ」。
+#
+# PR の変えたファイルが全部ここに当てはまり、審査役が安全と認めたら、人の確認なしでマージする。
+# 1 つでも外れたら、審査の結果とおすすめだけを出し、人がマージを決める。
+# 広げるときは行を足し、狭めるときは消す。autoMerge: [] にすると、自動マージは全部止まる。
+#
+# このファイルや審査の仕組みを変える PR は、ここに何を書いても必ず人が見る（tools/mergegate/gate.go の alwaysHuman）。
+autoMerge:
+  # 説明文
+  - README.md
+  - docs/research.md
+  # 依存と道具の番号。mise.toml と .github/workflows/ は、番号のほかが変わっていたら人が見る。
+  - go.mod
+  - go.sum
+  - mise.toml
+  - mise.lock
+  - .github/workflows/*.yml

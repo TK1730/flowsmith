@@ -5,6 +5,7 @@
 - 調査: [docs/research.md](docs/research.md)
 - 決めたこと: [docs/decisions.md](docs/decisions.md)
 - 手順書と役の定義の書き方（下書き）: [docs/format.md](docs/format.md)
+- PR のマージ判断材料の書き方: [docs/pull-requests.md](docs/pull-requests.md)
 
 ## 使い方
 
@@ -41,6 +42,8 @@ mise run setup  # Git フックを入れる
 | `mise run lint` | リンターをかける |
 | `mise run test` | テストを実行する |
 | `mise run check` | PR を出す前の検査をまとめて実行する（CI と同じ） |
+
+PR は、だれが出したものでも審査役のエージェントが見る。任せた範囲で安全と認めたものはマージし、ほかは審査の結果を添えて人に聞く（決まりは [docs/pull-requests.md](docs/pull-requests.md) の「審査と自動マージ」）。
 
 コミットのときに整形とリンター、プッシュのときにテストが自動で走る。
 
