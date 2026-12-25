@@ -7,11 +7,8 @@ import (
 	"strings"
 )
 
-const (
-	renovateLogin = "renovate[bot]"
-	ownerLogin    = "TK1730" // Claude が出す PR も、この名前になる
-	maxFiles      = 100      // 1 回で読める数。これ以上は一部しか確かめられない
-)
+// 1 回で読めるファイルの数。これ以上は一部しか確かめられない。
+const maxFiles = 100
 
 // 両方が通っていないとマージしない。名前は .github/workflows/ci.yml の matrix で決まる。
 var requiredChecks = []string{"check (ubuntu-latest)", "check (windows-latest)"}
@@ -26,7 +23,6 @@ type candidate struct {
 type pullRequest struct {
 	State string
 	Draft bool
-	User  struct{ Login string }
 	Base  struct{ Ref string }
 	Head  struct {
 		SHA  string
@@ -50,11 +46,10 @@ type checkRun struct {
 
 type status struct{ Context, State string }
 
-// problems は、人に任せる理由を全部返す。空ならマージしてよい範囲にある。
-func (c candidate) problems() []string {
+// blockers は、どの PR でもマージしてはいけない理由を返す。
+func (c candidate) blockers() []string {
 	var out []string
 	add := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
-
 	if c.PR.State != "open" || c.PR.Draft {
 		add("開いていないか、下書きです")
 	}
@@ -64,25 +59,18 @@ func (c candidate) problems() []string {
 	if !strings.EqualFold(c.PR.Head.Repo.FullName, repo) {
 		add("ほかのリポジトリから出ています: %s", c.PR.Head.Repo.FullName)
 	}
-	out = append(out, c.checkProblems()...)
+	return append(out, c.checkProblems()...)
+}
 
+// outside は、審査役にマージまで任せる範囲から外れている所を返す。だれが出した PR かでは分けない。
+func (c candidate) outside() []string {
 	if n := len(c.Files); n == 0 || n >= maxFiles {
-		add("変えたファイルを確かめきれません（%d 個）", n)
-		return out
+		return []string{fmt.Sprintf("変えたファイルを確かめきれません（%d 個）", n)}
 	}
-	var problem func(file) string
-	switch c.PR.User.Login {
-	case renovateLogin:
-		problem = dependencyProblem
-	case ownerLogin:
-		problem = documentProblem
-	default:
-		add("任せる相手の PR ではありません: %s", c.PR.User.Login)
-		return out
-	}
+	var out []string
 	for _, f := range c.Files {
-		if p := problem(f); p != "" {
-			add("%s: %s", f.Filename, p)
+		if p := f.outside(); p != "" {
+			out = append(out, f.Filename+": "+p)
 		}
 	}
 	return out
@@ -109,22 +97,16 @@ func (c candidate) checkProblems() []string {
 	return out
 }
 
-func documentProblem(f file) string {
-	for _, name := range []string{f.Filename, f.PreviousFilename} {
-		if name != "" && name != "README.md" && name != "docs/research.md" {
-			return "説明文だけの PR で変えてよいファイルではありません"
-		}
-	}
-	return ""
-}
-
 var workflowFile = regexp.MustCompile(`^\.github/workflows/[^/]+\.ya?ml$`)
 
-func dependencyProblem(f file) string {
+// outside は、任せる範囲から外れる理由を返す。範囲を広げるときは、ここに足す。
+func (f file) outside() string {
 	if f.PreviousFilename != "" {
 		return "ファイルの名前が変わっています"
 	}
 	switch {
+	case f.Filename == "README.md" || f.Filename == "docs/research.md":
+		return ""
 	case f.Filename == "go.sum" || f.Filename == "mise.lock":
 		return ""
 	case f.Filename == "go.mod":
@@ -139,7 +121,7 @@ func dependencyProblem(f file) string {
 		}
 		return ""
 	}
-	return "依存の更新で変えてよいファイルではありません"
+	return "マージまで任せるファイルではありません"
 }
 
 var versionText = regexp.MustCompile(`\b(?:[0-9a-f]{40}|v?\d+(?:\.\d+)*(?:-[0-9A-Za-z.]+)?)\b`)

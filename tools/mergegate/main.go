@@ -12,12 +12,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 const usage = `使い方:
-  mergegate check <PR の番号>             任せてよい範囲の PR かを確かめ、コミットを表示する
+  mergegate check <PR の番号>             マージまで任せる PR か、審査だけの PR かを表示する
   mergegate merge <PR の番号> <コミット>  もう一度確かめ、審査したコミットのままならマージする`
 
 const repo = "TK1730/flowsmith"
@@ -43,16 +44,15 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	problems := c.problems()
-	if merge && args[2] != c.PR.Head.SHA {
-		problems = append(problems, fmt.Sprintf("審査したコミット %s のあとに変わっています（今は %s）", args[2], c.PR.Head.SHA))
-	}
-	if len(problems) > 0 {
-		return fmt.Errorf("PR %d は人が見ます:\n- %s", number, strings.Join(problems, "\n- "))
-	}
+	blockers, outside := c.blockers(), c.outside()
 	if !merge {
-		_, err = fmt.Fprintln(stdout, c.PR.Head.SHA)
-		return err
+		return report(stdout, c.PR.Head.SHA, blockers, outside)
+	}
+	if args[2] != c.PR.Head.SHA {
+		blockers = append(blockers, fmt.Sprintf("審査したコミット %s のあとに変わっています（今は %s）", args[2], c.PR.Head.SHA))
+	}
+	if problems := slices.Concat(blockers, outside); len(problems) > 0 {
+		return fmt.Errorf("PR %d はマージしません:\n- %s", number, strings.Join(problems, "\n- "))
 	}
 
 	// sha を渡すと、確かめたあとにコミットが足されていた場合に GitHub が断る。
@@ -65,6 +65,25 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return fmt.Errorf("PR %d をマージできませんでした", number)
 	}
 	_, err = fmt.Fprintf(stdout, "PR %d をマージしました\n", number)
+	return err
+}
+
+func report(w io.Writer, sha string, blockers, outside []string) error {
+	scope := "マージまで任せる"
+	if len(outside) > 0 {
+		scope = "審査だけ（マージは人が決める）"
+	}
+	lines := []string{"コミット: " + sha, "範囲: " + scope}
+	for _, p := range outside {
+		lines = append(lines, "  - "+p)
+	}
+	if len(blockers) > 0 {
+		lines = append(lines, "今はマージできない理由:")
+	}
+	for _, p := range blockers {
+		lines = append(lines, "  - "+p)
+	}
+	_, err := fmt.Fprintln(w, strings.Join(lines, "\n"))
 	return err
 }
 

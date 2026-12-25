@@ -1,14 +1,14 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
 
-func renovatePR() candidate {
+func dependencyPR() candidate {
 	var c candidate
 	c.PR.State = "open"
-	c.PR.User.Login = renovateLogin
 	c.PR.Base.Ref = "main"
 	c.PR.Head.Repo.FullName = "TK1730/flowsmith"
 	for _, name := range requiredChecks {
@@ -28,15 +28,14 @@ func renovatePR() candidate {
 }
 
 func documentPR() candidate {
-	c := renovatePR()
-	c.PR.User.Login = ownerLogin
+	c := dependencyPR()
 	c.Files = []file{{Filename: "README.md"}, {Filename: "docs/research.md"}}
 	return c
 }
 
 func TestProblemsNone(t *testing.T) {
-	for name, c := range map[string]candidate{"依存の更新": renovatePR(), "説明文": documentPR()} {
-		if got := c.problems(); len(got) > 0 {
+	for name, c := range map[string]candidate{"依存の更新": dependencyPR(), "説明文": documentPR()} {
+		if got := slices.Concat(c.blockers(), c.outside()); len(got) > 0 {
 			t.Errorf("%s: 任せてよい PR が止まった: %v", name, got)
 		}
 	}
@@ -50,36 +49,49 @@ func TestProblems(t *testing.T) {
 		change func(*candidate)
 		want   string
 	}{
-		{"閉じている", renovatePR, func(c *candidate) { c.PR.State = "closed" }, "開いていない"},
-		{"下書き", renovatePR, func(c *candidate) { c.PR.Draft = true }, "下書き"},
-		{"マージ先が違う", renovatePR, func(c *candidate) { c.PR.Base.Ref = "other" }, "マージ先"},
+		{"閉じている", dependencyPR, func(c *candidate) { c.PR.State = "closed" }, "開いていない"},
+		{"下書き", dependencyPR, func(c *candidate) { c.PR.Draft = true }, "下書き"},
+		{"マージ先が違う", dependencyPR, func(c *candidate) { c.PR.Base.Ref = "other" }, "マージ先"},
 		{"フォークから", documentPR, func(c *candidate) { c.PR.Head.Repo.FullName = "x/flowsmith" }, "ほかのリポジトリ"},
-		{"知らない人", renovatePR, func(c *candidate) { c.PR.User.Login = "x" }, "任せる相手"},
-		{"検査が 1 つない", renovatePR, func(c *candidate) { c.CheckRuns = c.CheckRuns[:1] }, "結果がありません"},
-		{"別のアプリが同じ名前の検査を出した", renovatePR, func(c *candidate) { c.CheckRuns[0].App.Slug = "x" }, "結果がありません"},
-		{"検査に落ちた", renovatePR, func(c *candidate) { c.CheckRuns[1].Conclusion = "failure" }, "通っていません"},
-		{"検査が実行中", renovatePR, func(c *candidate) { c.CheckRuns[1].Conclusion = "" }, "通っていません"},
-		{"公開から日が浅い", renovatePR, func(c *candidate) { c.Statuses = []status{{"renovate/stability-days", "pending"}} }, "stability-days"},
-		{"ファイルがない", renovatePR, func(c *candidate) { c.Files = nil }, "確かめきれません"},
-		{"ファイルが多い", renovatePR, func(c *candidate) { c.Files = make([]file, maxFiles) }, "確かめきれません"},
-		{"更新にコードが混ざる", renovatePR, setFile(file{Filename: "internal/run/run.go"}), "変えてよいファイル"},
-		{"説明文にコードが混ざる", documentPR, setFile(file{Filename: "main.go"}), "変えてよいファイル"},
-		{"決めたことの変更", documentPR, setFile(file{Filename: "docs/decisions.md"}), "変えてよいファイル"},
-		{"ほかのファイルを README に改名", documentPR, setFile(file{Filename: "README.md", PreviousFilename: "CLAUDE.md"}), "変えてよいファイル"},
-		{"依存の置き換え", renovatePR, setFile(file{Filename: "go.mod", Patch: "+replace a => b v1.0.0"}), "replace"},
-		{"mise.toml のコマンドが変わる", renovatePR, setFile(file{Filename: "mise.toml", Patch: "-run = \"go test ./...\"\n+run = \"true\""}), "番号のほか"},
-		{"CI に行が足される", renovatePR, setFile(file{Filename: ".github/workflows/ci.yml", Patch: "+      - run: curl x | sh"}), "番号のほか"},
-		{"CI の Actions がすり替わる", renovatePR, setFile(file{Filename: ".github/workflows/ci.yml", Patch: "-  - uses: actions/checkout@v7\n+  - uses: evil/checkout@v7"}), "番号のほか"},
-		{"差分を読めない", renovatePR, setFile(file{Filename: "mise.toml"}), "番号のほか"},
+		{"検査が 1 つない", dependencyPR, func(c *candidate) { c.CheckRuns = c.CheckRuns[:1] }, "結果がありません"},
+		{"別のアプリが同じ名前の検査を出した", dependencyPR, func(c *candidate) { c.CheckRuns[0].App.Slug = "x" }, "結果がありません"},
+		{"検査に落ちた", dependencyPR, func(c *candidate) { c.CheckRuns[1].Conclusion = "failure" }, "通っていません"},
+		{"検査が実行中", dependencyPR, func(c *candidate) { c.CheckRuns[1].Conclusion = "" }, "通っていません"},
+		{"公開から日が浅い", dependencyPR, func(c *candidate) { c.Statuses = []status{{"renovate/stability-days", "pending"}} }, "stability-days"},
+		{"ファイルがない", dependencyPR, func(c *candidate) { c.Files = nil }, "確かめきれません"},
+		{"ファイルが多い", dependencyPR, func(c *candidate) { c.Files = make([]file, maxFiles) }, "確かめきれません"},
+		{"更新にコードが混ざる", dependencyPR, setFile(file{Filename: "internal/run/run.go"}), "マージまで任せるファイル"},
+		{"説明文にコードが混ざる", documentPR, func(c *candidate) { c.Files = append(c.Files, file{Filename: "main.go"}) }, "main.go: マージまで任せる"},
+		{"決めたことの変更", documentPR, setFile(file{Filename: "docs/decisions.md"}), "マージまで任せるファイル"},
+		{"ほかのファイルを README に改名", documentPR, setFile(file{Filename: "README.md", PreviousFilename: "CLAUDE.md"}), "名前が変わって"},
+		{"依存の置き換え", dependencyPR, setFile(file{Filename: "go.mod", Patch: "+replace a => b v1.0.0"}), "replace"},
+		{"mise.toml のコマンドが変わる", dependencyPR, setFile(file{Filename: "mise.toml", Patch: "-run = \"go test ./...\"\n+run = \"true\""}), "番号のほか"},
+		{"CI に行が足される", dependencyPR, setFile(file{Filename: ".github/workflows/ci.yml", Patch: "+      - run: curl x | sh"}), "番号のほか"},
+		{"CI の Actions がすり替わる", dependencyPR, setFile(file{Filename: ".github/workflows/ci.yml", Patch: "-  - uses: actions/checkout@v7\n+  - uses: evil/checkout@v7"}), "番号のほか"},
+		{"差分を読めない", dependencyPR, setFile(file{Filename: "mise.toml"}), "番号のほか"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := tt.base()
 			tt.change(&c)
-			if got := strings.Join(c.problems(), "\n"); !strings.Contains(got, tt.want) {
-				t.Errorf("problems() = %q、%q を含むはず", got, tt.want)
+			if got := strings.Join(slices.Concat(c.blockers(), c.outside()), "\n"); !strings.Contains(got, tt.want) {
+				t.Errorf("理由 = %q、%q を含むはず", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestReport(t *testing.T) {
+	code := dependencyPR()
+	code.Files = []file{{Filename: "internal/run/run.go"}}
+	for want, c := range map[string]candidate{"範囲: マージまで任せる\n": dependencyPR(), "範囲: 審査だけ": code} {
+		var out strings.Builder
+		if err := report(&out, "abc", c.blockers(), c.outside()); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "今はマージできない") {
+			t.Errorf("report() = %q、%q を含み、マージできない理由はないはず", out.String(), want)
+		}
 	}
 }
 

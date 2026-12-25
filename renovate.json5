@@ -12,7 +12,7 @@
   schedule: ["* 0-8 * * 1"], // 月曜の朝 9 時まで
   // ほかの人のスキルは版を固定して置くので、中の package.json などは更新させない。
   ignorePaths: [".claude/**"],
-  // Renovate にはマージさせない。審査役のエージェントが認めた PR だけをマージする（docs/pull-requests.md）。
+  // Renovate にはマージさせない。ほかの PR と同じように、審査役のエージェントが見る（docs/pull-requests.md）。
   automerge: false,
   minimumReleaseAge: "3 days", // 出たばかりの版の不具合や乗っ取りを避ける
 }
